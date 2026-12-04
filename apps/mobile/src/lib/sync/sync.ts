@@ -5,6 +5,7 @@ import { meetingStartedAt, type Meeting } from '@nod/core/meetings';
 import type { PairingOffer } from '@nod/core/sync';
 import {
   meetingCipher,
+  localSharingFileFor,
   meetingFiles,
   noteFilesFor,
   publishedLogFor,
@@ -112,6 +113,7 @@ const sharing = createSharingSession({
   sharesFileFor,
   noteFilesFor,
   teamFilesFor,
+  localStateFor: localSharingFileFor,
   relays: teamRelays,
   cipher: () => meetingCipher('open'),
   publishedLogFor: publishedLogIn,

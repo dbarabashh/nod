@@ -12,6 +12,48 @@ import {
 } from './scenarios.ts';
 
 const alice = 'aa'.repeat(16);
+const firstHash =
+  '37571a9e9664c91328351c7b71f51ae3f811b5bebeab9b98d7240a18d8d1012c';
+const setsHash =
+  '6a56f857b851449c2156d165f2beac58b16bc89a3a086fcc161dbac295036b30';
+const empty = { $datatype: 'map' };
+const sharesJson = {
+  schema: 1,
+  peers: empty,
+  teams: empty,
+  devices: empty,
+  closedDevices: empty,
+  moved: empty,
+  peerKems: empty,
+  teamFloors: empty,
+  $datatype: 'map',
+};
+
+// What @nod/core's shares document relies on, checked by value on each backend
+// rather than only by agreement between them.
+function assertSharedChanges(applied: unknown, queued: unknown): void {
+  assert.deepEqual(Reflect.get(Object(applied), 'heads'), [setsHash]);
+  assert.deepEqual(Reflect.get(Object(applied), 'json'), sharesJson);
+  assert.deepEqual(Reflect.get(Object(applied), 'extra'), {
+    firstHeads: [firstHash],
+    firstJson: { schema: 1, peers: empty, teams: empty, $datatype: 'map' },
+    missingWhenApplied: [],
+    missingWhenDependency: [],
+    missingWhenAbsent: [setsHash],
+  });
+  assert.deepEqual(Reflect.get(Object(queued), 'heads'), []);
+  assert.deepEqual(Reflect.get(Object(queued), 'json'), empty);
+  assert.deepEqual(Reflect.get(Object(queued), 'extra'), {
+    missing: [firstHash],
+    missingAtItsHash: [firstHash],
+    unrelatedHeadsKept: true,
+    unrelatedJson: { x: 1, $datatype: 'map' },
+    unrelatedMissing: [firstHash],
+    completedHeads: [setsHash],
+    completedJson: sharesJson,
+    completedMissing: [],
+  });
+}
 
 const wasmResults = runScenarios();
 const wasmHandleMethods = new Set(
@@ -30,6 +72,13 @@ describe('the scenario fixtures', () => {
   it('still describe what the wasm backend writes', () => {
     assert.deepEqual(fingerprintScenarios(wasmResults), scenarioFixtures);
   });
+
+  it('pin how wasm applies changes encoded elsewhere', () => {
+    assertSharedChanges(
+      wasmResults['changes encoded elsewhere applied to an empty document'],
+      wasmResults['a change whose dependency is missing waits in a queue'],
+    );
+  });
 });
 
 describe('the native Automerge backend', () => {
@@ -40,6 +89,13 @@ describe('the native Automerge backend', () => {
       assert.deepEqual(runScenario(name), wasmResults[name]);
     });
   }
+
+  it('applies changes encoded elsewhere as core expects', () => {
+    assertSharedChanges(
+      runScenario('changes encoded elsewhere applied to an empty document'),
+      runScenario('a change whose dependency is missing waits in a queue'),
+    );
+  });
 
   it('passes the check the phone runs against the fixtures', () => {
     const results = compareWithFixtures(runScenarios(), scenarioFixtures);

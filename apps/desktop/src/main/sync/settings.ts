@@ -22,6 +22,9 @@ export type Vault = {
   // failed) is finished by later rounds. The device id names the copies the
   // old identity published.
   handingOver?: HandingOver | null;
+  // The words were entered on this device and sharing hasn't yet loaded
+  // them with a folder or relay, where it waits as a restored device (0005).
+  restorePending?: boolean;
 };
 
 export type HandingOver = { key: Uint8Array; deviceId: string };
@@ -134,6 +137,9 @@ export function createSyncSettings(options: {
         recoveryConfirmed: field(raw, 'recoveryConfirmed') === true,
         closed: field(raw, 'closed') === true,
         ...handingOverOf(previous),
+        ...(field(raw, 'restorePending') === true
+          ? { restorePending: true }
+          : {}),
       };
     },
     // One file holds the wrapped key and everything tied to it, so a failed
@@ -160,6 +166,7 @@ export function createSyncSettings(options: {
         transport: vault.transport,
         recoveryConfirmed: vault.recoveryConfirmed,
         closed: vault.closed,
+        ...(vault.restorePending ? { restorePending: true } : {}),
       }),
     );
   }

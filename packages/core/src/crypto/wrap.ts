@@ -1,8 +1,10 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { randomBytes } from '@noble/ciphers/utils.js';
 import { x25519 } from '@noble/curves/ed25519.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { keyLength, nonceLength, tagLength } from './aead.ts';
 import { bytesOf, concatBytes } from './encoding.ts';
+import { decapsulate, encapsulate, kemCipherTextLength } from './kem.ts';
 import { deriveKey } from './vault-keys.ts';
 
 const ephemeralLength = 32;
@@ -81,6 +83,74 @@ export function unwrapKey(
   context: string,
 ): Uint8Array {
   const key = openFor(wrappingKey, wrapped, context);
+  if (key.length !== keyLength) {
+    throw new Error('Wrapped key could not be opened');
+  }
+  return key;
+}
+
+export const hybridWrapLength = kemCipherTextLength + keyLength + tagLength;
+
+function hybridWrappingKey(
+  sharedSecret: Uint8Array,
+  cipherText: Uint8Array,
+): Uint8Array {
+  return deriveKey(
+    sharedSecret,
+    concatBytes(bytesOf('wrap:v2'), sha256(cipherText)),
+  );
+}
+
+// The hybrid wrap of 0005: X-Wing to the recipient's KEM key with fresh
+// coins, so the all-zero nonce is still used under each key once.
+export function sealForKem(
+  recipientKemPublicKey: Uint8Array,
+  plain: Uint8Array,
+  context: string,
+): Uint8Array {
+  const { cipherText, sharedSecret } = encapsulate(recipientKemPublicKey);
+  const body = gcm(
+    hybridWrappingKey(sharedSecret, cipherText),
+    nonce,
+    bytesOf(context),
+  ).encrypt(plain);
+  return concatBytes(cipherText, body);
+}
+
+export function openForKem(
+  kemSecretKey: Uint8Array,
+  sealed: Uint8Array,
+  context: string,
+): Uint8Array {
+  if (sealed.length < kemCipherTextLength + tagLength) {
+    throw new Error('Wrapped key could not be opened');
+  }
+  const cipherText = sealed.subarray(0, kemCipherTextLength);
+  try {
+    return gcm(
+      hybridWrappingKey(decapsulate(cipherText, kemSecretKey), cipherText),
+      nonce,
+      bytesOf(context),
+    ).decrypt(sealed.subarray(kemCipherTextLength));
+  } catch {
+    throw new Error('Wrapped key could not be opened');
+  }
+}
+
+export function wrapKeyForKem(
+  recipientKemPublicKey: Uint8Array,
+  key: Uint8Array,
+  context: string,
+): Uint8Array {
+  return sealForKem(recipientKemPublicKey, key, context);
+}
+
+export function unwrapKeyForKem(
+  kemSecretKey: Uint8Array,
+  wrapped: Uint8Array,
+  context: string,
+): Uint8Array {
+  const key = openForKem(kemSecretKey, wrapped, context);
   if (key.length !== keyLength) {
     throw new Error('Wrapped key could not be opened');
   }

@@ -21,8 +21,9 @@ packages/automerge-native/  Automerge on a Rust backend for mobile, where
                  Hermes has no WebAssembly (an Expo module plus a JS shim)
 docs/decisions/  numbered decision records; read 0001-sync.md before touching
                  meetings storage or sync, 0003-sharing.md before touching
-                 identity, shared vaults or shared notes, and
-                 0004-desktop-updates.md before touching desktop releases
+                 identity, shared vaults or shared notes,
+                 0004-desktop-updates.md before touching desktop releases,
+                 and 0005-post-quantum.md before touching key wrapping
 scripts/         repository tooling shared by every package
 ```
 

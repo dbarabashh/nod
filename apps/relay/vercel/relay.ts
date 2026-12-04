@@ -10,6 +10,13 @@ import {
 import {
   authorizeTeamWrite,
   bodyLimitFor,
+  featuresBody,
+  featuresPath,
+  listLastHeader,
+  listMoreHeader,
+  listPage,
+  maxReaderFolders,
+  readerFolderRefusal,
   canManage,
   checkAppend,
   checkListRoom,
@@ -118,6 +125,7 @@ export type Limits = {
   inviteFiles: number;
   inviteFileMs: number;
   teamCacheBytes: number;
+  wholeListBytes: number;
 };
 
 const dayMs = 24 * hourMs;
@@ -135,9 +143,9 @@ export const defaultLimits: Limits = {
   managerRecordsPerHour: 120,
   joinsPerInvitePerHour: 32,
   newVaults: { perHour: 300, perAddressPerHour: 3, perWideNetworkPerHour: 10 },
-  listBytes: 8 * 1024 * 1024,
-  listReserveBytes: 1024 * 1024,
-  listOwnerReserveBytes: 512 * 1024,
+  listBytes: 32 * 1024 * 1024,
+  listReserveBytes: 2 * 1024 * 1024,
+  listOwnerReserveBytes: 1024 * 1024,
   // Four times what the write limit allows in one window, so a burst of
   // legitimate writes fits and the object stays small.
   liveNonces: 1200,
@@ -147,6 +155,8 @@ export const defaultLimits: Limits = {
   inviteFiles: 8,
   inviteFileMs: 7 * dayMs,
   teamCacheBytes: 64 * 1024 * 1024,
+  // A response can't exceed 4.5 MB; larger lists are read in pages (0005).
+  wholeListBytes: 4 * 1024 * 1024,
 };
 
 // A write in progress. One at a time per file: a second writer is refused
@@ -185,7 +195,14 @@ type Team = {
 
 type Known = { index: Index; version: string | null };
 
-type Binding = { device: string; identity: string; rebuilt: string | null };
+// `reader` caps how many folders the identity may bind, counted in the same
+// index update that binds one, so parallel writes can't pass it together.
+type Binding = {
+  device: string;
+  identity: string;
+  rebuilt: string | null;
+  reader: boolean;
+};
 
 // Who a write is counted against: nobody (a token vault), a member, or the
 // author of a record on the list.
@@ -670,6 +687,15 @@ export function createRelayHandler(options: {
           (bound ?? binding.rebuilt ?? binding.identity) !== binding.identity
         ) {
           return refuse(403, 'another identity’s device folder');
+        }
+        if (
+          binding.reader &&
+          bound === undefined &&
+          Object.values(index.bindings).filter(
+            (identity) => identity === binding.identity,
+          ).length >= maxReaderFolders
+        ) {
+          return refuse(403, 'a reader writes from a few devices only');
         }
         bindings = { ...index.bindings, [binding.device]: binding.identity };
         folder.fresh = index.bindings[binding.device] === undefined;
@@ -1161,9 +1187,28 @@ export function createRelayHandler(options: {
     return reply(503);
   }
 
-  function listRecords(team: Team, known: string | null): Response {
+  function listRecords(
+    team: Team,
+    known: string | null,
+    after: string | null,
+  ): Response {
+    if (after !== null) {
+      const page = listPage(team.records, after);
+      return page
+        ? reply(200, Buffer.from(page.body), 'application/json', {
+            [listLastHeader]: page.last,
+            [listMoreHeader]: page.more ? '1' : '0',
+          })
+        : reply(404);
+    }
     if (known !== null && known === team.version) {
       return reply(304, undefined, undefined, { etag: team.version });
+    }
+    if (team.bytes.length > limits.wholeListBytes) {
+      return refuse(
+        413,
+        'This team’s list is read in pages. Update Nod to open it.',
+      );
     }
     return reply(200, Buffer.from(team.bytes), 'application/json', {
       etag: team.version,
@@ -1290,6 +1335,15 @@ export function createRelayHandler(options: {
     }
     const device = teamFileDeviceOf(path);
     const known = await readIndex(vault);
+    const crowded = readerFolderRefusal(
+      team.state,
+      me,
+      known.index.bindings,
+      device,
+    );
+    if (crowded) {
+      return refused(crowded);
+    }
     const rebuilt = await boundIdentity(vault, known.index, device);
     if (rebuilt !== null && rebuilt !== me) {
       return refuse(403, 'another identity’s device folder');
@@ -1319,7 +1373,12 @@ export function createRelayHandler(options: {
       path,
       body,
       address,
-      { device, identity: me, rebuilt },
+      {
+        device,
+        identity: me,
+        rebuilt,
+        reader: roleOf(team.state, me) === 'reader',
+      },
       known,
       recheck,
     );
@@ -1386,7 +1445,7 @@ export function createRelayHandler(options: {
             // Neither a delete nor the register call carries a body.
             method === 'DELETE' || kind === undefined
               ? 0
-              : bodyLimitFor(kind, limits.fileBytes),
+              : bodyLimitFor(kind, limits.fileBytes, rest ?? ''),
           );
     if (method !== 'GET' && body === null) {
       return reply(413);
@@ -1433,7 +1492,7 @@ export function createRelayHandler(options: {
       }
       return role === null
         ? refuse(403, 'not a member')
-        : listRecords(team, known);
+        : listRecords(team, known, url.searchParams.get('after'));
     }
     if (kind === 'invites') {
       if (method !== 'PUT' || !body) {
@@ -1473,6 +1532,9 @@ export function createRelayHandler(options: {
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(sentUrl(request.url));
+    if (url.pathname === featuresPath && request.method === 'GET') {
+      return reply(200, featuresBody(), 'application/json');
+    }
     if (
       url.pathname === sourcePath &&
       (request.method === 'GET' || request.method === 'HEAD')

@@ -65,6 +65,9 @@ function recordingSharing(options: {
   const loads: Array<string | null> = [];
   // The device id each identity was loaded with, in order.
   const devices: Array<string | null> = [];
+  // Whether each load named the vault restored.
+  const restored: boolean[] = [];
+  let opens = options.sharesOpen ?? true;
   let loaded: string | null = null;
   let error: string | null = null;
   const handed = [{ link: 'nod-team:v1:handed', replaces: 'old' }];
@@ -81,12 +84,16 @@ function recordingSharing(options: {
       loaded = vault ? relayToken(vault.key) : null;
       loads.push(loaded);
       devices.push(vault?.deviceId ?? null);
+      restored.push(vault?.restored === true);
       error = null;
       steps.push('load');
-      return vault !== null && (options.sharesOpen ?? true);
+      return vault !== null && opens;
     },
     sharesEngine: async () => null,
     round: async () => {},
+    closeDevice: async (device) => {
+      steps.push(`closeDevice ${device}`);
+    },
     leaveDevice: async (place) => {
       steps.push(`leaveDevice ${place?.name ?? 'none'} as ${loaded}`);
       error = options.trouble ?? null;
@@ -102,13 +109,29 @@ function recordingSharing(options: {
       return { handed, unfinished: options.unfinished?.() ?? [] };
     },
   };
-  return { sharing, steps, loads, devices };
+  return {
+    sharing,
+    steps,
+    loads,
+    devices,
+    restored,
+    opensFromNowOn: () => {
+      opens = true;
+    },
+  };
 }
 
 const reversing: KeyWrap = {
   wrap: (plain) => Buffer.from(plain).reverse(),
   unwrap: (data) => Buffer.from(data).reverse().toString(),
 };
+
+// A device that leaves a vault leaves one file there: the features file that
+// says it left, so its person's other devices stop waiting for it (0005).
+function assertOnlyFarewell(files: Array<{ path: string }>) {
+  assert.equal(files.length, 1);
+  assert.match(files[0]?.path ?? '', /^devices\/[^/]+\/features\.bin$/);
+}
 
 describe('sync controller', () => {
   const dir = useTempDir('sync-controller-');
@@ -700,7 +723,7 @@ describe('sync controller', () => {
         token: relayToken(key),
         fetch: (input, init) => fetch(input, init),
       });
-      assert.deepEqual(await relay.list('devices/'), []);
+      assertOnlyFarewell(await relay.list('devices/'));
     } finally {
       server.close();
     }
@@ -744,7 +767,7 @@ describe('sync controller', () => {
         token: relayToken(key),
         fetch: (input, init) => fetch(input, init),
       });
-      assert.deepEqual(await relay.list('devices/'), []);
+      assertOnlyFarewell(await relay.list('devices/'));
     } finally {
       server.close();
     }
@@ -791,7 +814,7 @@ describe('sync controller', () => {
         token: relayToken(key),
         fetch: (input, init) => fetch(input, init),
       });
-      assert.deepEqual(await relay.list('devices/'), []);
+      assertOnlyFarewell(await relay.list('devices/'));
     } finally {
       server.close();
     }
@@ -1026,7 +1049,7 @@ describe('sync controller', () => {
       files.filter(
         (entry) => entry.startsWith(laptopDir) && entry.endsWith('.bin'),
       ),
-      [],
+      [`${laptopDir}features.bin`],
     );
 
     await desktop.store.save(startMeeting('m-late', 'After closing', 0));
@@ -1225,7 +1248,8 @@ describe('sync controller', () => {
 
   it('forgets a device that left a shares list, which nothing has to wait for', async () => {
     const shared = await sharedFolder();
-    const laptop = await device('laptop');
+    const { sharing, steps } = recordingSharing({});
+    const laptop = await device('laptop', { sharing });
     await laptop.controller.create();
     await laptop.controller.useFolder(shared);
     const words = laptop.controller.recoveryPhrase();
@@ -1252,8 +1276,73 @@ describe('sync controller', () => {
     await laptop.controller.refresh();
 
     await laptop.controller.forgetDevice(phoneId);
+    assert.deepEqual(
+      steps.filter((step) => step.startsWith('closeDevice')),
+      [`closeDevice ${phoneId}`],
+    );
     assert.deepEqual(await readdir(phoneFolder), ['meetings']);
     assert.deepEqual(await readdir(join(phoneFolder, 'meetings')), []);
+  });
+
+  it('lists and forgets a device that left no meetings, only its own files', async () => {
+    const shared = await sharedFolder();
+    const laptop = await device('laptop');
+    await laptop.controller.create();
+    await laptop.controller.useFolder(shared);
+    const words = laptop.controller.recoveryPhrase();
+    const folder = join(
+      shared,
+      'nod-sync',
+      vaultIdOf(keyFromRecoveryPhrase(words)),
+      'devices',
+      'old-laptop',
+    );
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'features.bin'), 'sealed');
+    await writeFile(join(folder, 'shares.bin'), 'sealed');
+    await laptop.controller.refresh();
+
+    assert.deepEqual(
+      (await laptop.controller.devices()).map(({ id, meetings }) => ({
+        id,
+        meetings,
+      })),
+      [{ id: 'old-laptop', meetings: 0 }],
+    );
+    await laptop.controller.forgetDevice('old-laptop');
+    assert.deepEqual(await readdir(folder).catch(() => []), []);
+    assert.deepEqual(await laptop.controller.devices(), []);
+  });
+
+  it('removes nothing of a device it couldn’t record as forgotten', async () => {
+    const shared = await sharedFolder();
+    const { sharing } = recordingSharing({});
+    const laptop = await device('laptop', {
+      sharing: {
+        ...sharing,
+        closeDevice: async () => {
+          throw new Error('Saved shares could not be read');
+        },
+      },
+    });
+    await laptop.controller.create();
+    await laptop.controller.useFolder(shared);
+    const folder = join(
+      shared,
+      'nod-sync',
+      vaultIdOf(keyFromRecoveryPhrase(laptop.controller.recoveryPhrase())),
+      'devices',
+      'old-laptop',
+    );
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'features.bin'), 'sealed');
+    await laptop.controller.refresh();
+
+    await assert.rejects(
+      laptop.controller.forgetDevice('old-laptop'),
+      /Saved shares could not be read/,
+    );
+    assert.deepEqual(await readdir(folder), ['features.bin']);
   });
 
   it('carries sharing along: the vault on load, the shares engine in its round, the shared vaults after it', async () => {
@@ -1267,6 +1356,7 @@ describe('sync controller', () => {
           seen.push(vault ? vault.deviceId : null);
           return vault !== null;
         },
+        closeDevice: async () => {},
         sharesEngine: async () => ({
           sync: async (listed?: unknown[]) => {
             listings += listed?.length ?? -1;
@@ -1321,6 +1411,55 @@ describe('sync controller', () => {
     });
 
     assert.deepEqual(steps, [`leaveDevice ${shared} as ${own}`, 'load']);
+  });
+
+  it('names a vault restored to sharing once, at the first load with a place after its words were entered', async () => {
+    const shared = await sharedFolder();
+    const laptop = await device('laptop');
+    await laptop.controller.create();
+    await laptop.controller.useFolder(shared);
+    const words = laptop.controller.recoveryPhrase();
+
+    const made = recordingSharing({});
+    const desktop = await device('desktop', { sharing: made.sharing });
+    await desktop.controller.create();
+    await desktop.controller.useFolder(shared);
+    await desktop.controller.enterPhrase(words, {
+      leaveCopies: false,
+      replaceUnreadable: false,
+    });
+
+    const offline = recordingSharing({});
+    const phone = await device('phone', { sharing: offline.sharing });
+    await phone.controller.enterPhrase(words, {
+      leaveCopies: false,
+      replaceUnreadable: false,
+    });
+    await phone.controller.useFolder(shared);
+    await phone.controller.load();
+
+    const unopened = recordingSharing({ sharesOpen: false });
+    const tablet = await device('tablet', { sharing: unopened.sharing });
+    await tablet.controller.enterPhrase(words, {
+      leaveCopies: false,
+      replaceUnreadable: false,
+    });
+    await tablet.controller.useFolder(shared);
+    await tablet.controller.load();
+    unopened.opensFromNowOn();
+    await tablet.controller.load();
+    await tablet.controller.load();
+
+    assert.deepEqual(made.restored, [false, false, true]);
+    assert.deepEqual(unopened.restored, [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    assert.deepEqual(offline.restored, [false, false, true, false]);
   });
 
   it('refuses to change the phrase while a team it manages can’t be reached, unless the user agreed', async () => {

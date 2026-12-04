@@ -17,6 +17,7 @@ function team(vaultId: string, role: TeamInfo['role']): TeamInfo {
     members: [],
     invites: [],
     requests: [],
+    protection: { postQuantum: false, relaySupports: null, waitingFor: [] },
     error: null,
   };
 }

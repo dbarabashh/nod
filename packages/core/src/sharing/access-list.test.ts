@@ -1,9 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import {
+  fromBase64Url,
   identityCard,
+  identityCardV2,
   identityHex,
   identityOf,
+  sign,
   toBase64Url,
   toHex,
   type Identity,
@@ -28,10 +31,14 @@ import {
   type AccessState,
 } from './access-list-validator.ts';
 import { canonicalJson } from './canonical-json.ts';
+import { encodeAccessList } from './access-list.ts';
+import { NeedsNewerBuild, parseTeamList } from './team-place.ts';
 import { signInviteFile, type InviteFile } from './invite.ts';
 import {
+  joinProof,
   openJoinName,
   recoverTeamKeys,
+  sealJoinName,
   unwrapRootKey,
   wrapRootKey,
   type TeamKeys,
@@ -39,6 +46,7 @@ import {
 import {
   accountsAddRecord,
   accountsRemoveRecord,
+  cardChangeRecord,
   inviteJoinRecord,
   inviteRecord,
   inviteRevokeRecord,
@@ -58,6 +66,7 @@ const admin = identityOf(new Uint8Array(32).fill(2));
 const writer = identityOf(new Uint8Array(32).fill(3));
 const reader = identityOf(new Uint8Array(32).fill(4));
 const stranger = identityOf(new Uint8Array(32).fill(5));
+const another = identityOf(new Uint8Array(32).fill(6));
 const hex = (identity: Identity) => identityHex(identity.publicKey);
 
 // A card signed by one identity that names another's wrapping key: the
@@ -163,6 +172,40 @@ describe('access records', () => {
     assert.equal(parsed.id, record.id);
     assert.deepEqual(parsed.body, record.body);
     assert.equal(teamVaultIdOf(record), record.id.slice(0, 32));
+  });
+
+  it('keeps the ids records had before version 2, through a parse', () => {
+    // Ids computed by the code from before version 2 cards existed.
+    const records = [
+      signRecord(owner, null, 1, { type: 'requestRemove' }),
+      signRecord(owner, 'ab'.repeat(32), 2, {
+        type: 'invite',
+        signingPublicKey: '11'.repeat(32),
+        wrappingPublicKey: '22'.repeat(32),
+        role: 'reader',
+        approval: true,
+        wrap: null,
+      }),
+      signRecord(owner, 'ab'.repeat(32), 3, {
+        type: 'keyChange',
+        keyChange: {
+          keyId: '33'.repeat(16),
+          wraps: { ['22'.repeat(32)]: toBase64Url(new Uint8Array(80).fill(4)) },
+          chain: toBase64Url(new Uint8Array(61).fill(5)),
+        },
+      }),
+    ];
+    assert.deepEqual(
+      records.map(
+        (record) =>
+          parseAccessRecord(JSON.parse(JSON.stringify(recordJson(record))))?.id,
+      ),
+      [
+        '8d46c84746bac5720ab0affc3dbed97e532468d86d4072c8b78b4492e0184a4a',
+        '58f5bd730fa86862c3a3279dbcfa2d45a0ec63faaf7cc29b5492aa7aa735cd7c',
+        'b41f936798eb8d0fe29d029fea77e4ef324489cfdec19dcd2d3dcf460248ae92',
+      ],
+    );
   });
 
   it('refuses a record whose body, author or signature was changed', () => {
@@ -555,8 +598,12 @@ describe('access list', () => {
     assert.ok(stored);
     assert.ok(
       unwrapRootKey(
-        invite.wrappingKey,
-        stored.wrappingPublicKey,
+        {
+          wrappingKey: invite.wrappingKey,
+          wrappingPublicKey: stored.wrappingPublicKey,
+          kemSecretKey: null,
+          kemPublicKey: null,
+        },
         stored.wrap ?? '',
         'invite',
         t.key.keyId,
@@ -896,7 +943,10 @@ describe('access list', () => {
       wraps: {
         ...honest.record.body.keyChange.wraps,
         [toHex(writer.wrappingPublicKey)]: wrapRootKey(
-          toHex(writer.wrappingPublicKey),
+          {
+            wrappingPublicKey: toHex(writer.wrappingPublicKey),
+            kemPublicKey: null,
+          },
           new Uint8Array(32).fill(9),
           'keyChange',
           honest.record.body.keyChange.keyId,
@@ -943,5 +993,417 @@ describe('access list', () => {
     assert.deepEqual(replayed.state, state.state);
     assert.ok(!replayAccessList(vaultId, [add, root.record]).ok);
     assert.ok(!replayAccessList(vaultId, [root.record, add, add]).ok);
+  });
+});
+
+describe('version 2 cards and hybrid wraps', () => {
+  const wrapLength = (wrapped: string | undefined) =>
+    fromBase64Url(wrapped ?? '').length;
+  const wrapFor = (state: AccessState, identity: Identity) =>
+    state.generations.at(-1)?.wraps[toHex(identity.wrappingPublicKey)]?.wrapped;
+
+  it('wraps for a version 2 card with X-Wing, and its holder opens it', () => {
+    const t = team();
+    t.add(
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCardV2(writer), role: 'writer' }],
+        t.at(),
+      ),
+    );
+    assert.equal(wrapLength(wrapFor(t.state, writer)), 1168);
+    assert.equal(
+      t.state.members[hex(writer)]?.kemPublicKey,
+      toBase64Url(writer.kemPublicKey),
+    );
+    assert.deepEqual(keysOf(t.state, writer).current?.rootKey, t.key.rootKey);
+  });
+
+  it('moves a member to version 2 once, and only to their own card', () => {
+    const t = team();
+    t.addPeople(owner, [
+      { identity: writer, role: 'writer' },
+      { identity: reader, role: 'reader' },
+    ]);
+    refuse(
+      t.state,
+      signRecord(writer, t.state.head, t.at(), {
+        type: 'cardChange',
+        card: identityCard(writer),
+      }),
+      /once, from version 1 to version 2/,
+    );
+    refuse(
+      t.state,
+      signRecord(writer, t.state.head, t.at(), {
+        type: 'cardChange',
+        card: identityCardV2(reader),
+      }),
+      /isn’t the author’s/,
+    );
+    refuse(
+      t.state,
+      signRecord(stranger, t.state.head, t.at(), {
+        type: 'cardChange',
+        card: identityCardV2(stranger),
+      }),
+      /only a member/,
+    );
+    t.add(cardChangeRecord(writer, t.state, t.at()));
+    assert.equal(t.state.cards[hex(writer)]?.version, 2);
+    refuse(
+      t.state,
+      cardChangeRecord(writer, t.state, t.at()),
+      /once, from version 1 to version 2/,
+    );
+
+    const rotated = keyChangeRecord(owner, t.state, t.key, t.at());
+    t.add(rotated.record, rotated.rootKey);
+    assert.equal(wrapLength(wrapFor(t.state, writer)), 1168);
+    assert.equal(wrapLength(wrapFor(t.state, reader)), 80);
+    assert.deepEqual(keysOf(t.state, writer).current?.rootKey, rotated.rootKey);
+    assert.deepEqual(keysOf(t.state, reader).current?.rootKey, rotated.rootKey);
+  });
+
+  it('refuses a classical wrap for a version 2 member', () => {
+    const t = team();
+    t.addPeople(owner, [{ identity: writer, role: 'writer' }]);
+    const classical = keyChangeRecord(owner, t.state, t.key, t.at());
+    t.add(cardChangeRecord(writer, t.state, t.at()));
+    assert.ok(classical.record.body.type === 'keyChange');
+    refuse(
+      t.state,
+      signRecord(owner, t.state.head, t.at(), {
+        type: 'keyChange',
+        keyChange: classical.record.body.keyChange,
+      }),
+      /doesn’t match their card/,
+    );
+    const classicalForReader = accountsAddRecord(
+      owner,
+      t.state,
+      t.key,
+      [{ card: identityCard(reader), role: 'reader' }],
+      t.at(),
+    );
+    assert.ok(classicalForReader.body.type === 'accountsAdd');
+    refuse(
+      t.state,
+      signRecord(owner, t.state.head, t.at(), {
+        type: 'accountsAdd',
+        accounts: [
+          {
+            card: identityCardV2(reader),
+            role: 'reader',
+            wrap: classicalForReader.body.accounts[0]?.wrap ?? '',
+          },
+        ],
+      }),
+      /doesn’t match the card/,
+    );
+  });
+
+  it('never takes an identity back to a version 1 card, even after it left', () => {
+    const t = team();
+    t.add(
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCardV2(writer), role: 'writer' }],
+        t.at(),
+      ),
+    );
+    const removed = accountsRemoveRecord(
+      owner,
+      t.state,
+      t.key,
+      [hex(writer)],
+      t.at(),
+    );
+    t.add(removed.record, removed.rootKey);
+    assert.equal(t.state.members[hex(writer)], undefined);
+    refuse(
+      t.state,
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCard(writer), role: 'writer' }],
+        t.at(),
+      ),
+      /shown a version 2 card already/,
+    );
+    t.add(
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCardV2(writer), role: 'writer' }],
+        t.at(),
+      ),
+    );
+  });
+
+  it('takes the post-quantum rotation only when everyone moved, and nothing classical after', () => {
+    const t = team();
+    t.addPeople(owner, [{ identity: writer, role: 'writer' }]);
+    t.add(cardChangeRecord(writer, t.state, t.at()));
+    refuse(
+      t.state,
+      keyChangeRecord(owner, t.state, t.key, t.at(), true).record,
+      /needs every member on a version 2 card/,
+    );
+    t.add(cardChangeRecord(owner, t.state, t.at()));
+    const pq = keyChangeRecord(owner, t.state, t.key, t.at(), true);
+    t.add(pq.record, pq.rootKey);
+    assert.equal(t.state.hybridOnly, true);
+    assert.deepEqual(keysOf(t.state, writer).current?.rootKey, pq.rootKey);
+    refuse(
+      t.state,
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCard(reader), role: 'reader' }],
+        t.at(),
+      ),
+      /only version 2 cards/,
+    );
+    refuse(
+      t.state,
+      inviteRecord(owner, t.state, t.key, 'reader', true, t.at()).record,
+      /only invites with a KEM key/,
+    );
+    t.add(
+      accountsAddRecord(
+        owner,
+        t.state,
+        t.key,
+        [{ card: identityCardV2(reader), role: 'reader' }],
+        t.at(),
+      ),
+    );
+  });
+
+  it('takes a version 2 card or a long name in a join only through an invite with a KEM key', () => {
+    const t = team();
+    const classic = inviteRecord(owner, t.state, t.key, 'reader', true, t.at());
+    assert.ok(classic.record.body.type === 'invite');
+    t.add(classic.record);
+    const proofFor = (signingKey: Uint8Array, inviteId: string) =>
+      joinProof(signingKey, stranger, inviteId);
+    const join = (
+      inviteId: string,
+      signingKey: Uint8Array,
+      card: string,
+      name: string | null,
+    ) =>
+      signRecord(stranger, null, t.at(), {
+        type: 'requestJoin',
+        invite: inviteId,
+        card,
+        proof: proofFor(signingKey, inviteId),
+        name,
+      });
+    refuse(
+      t.state,
+      join(
+        classic.record.id,
+        classic.signingKey,
+        identityCardV2(stranger),
+        null,
+      ),
+      /only a version 1 card and a short name/,
+    );
+    refuse(
+      t.state,
+      join(
+        classic.record.id,
+        classic.signingKey,
+        identityCard(stranger),
+        'A'.repeat(401),
+      ),
+      /only a version 1 card and a short name/,
+    );
+    t.add(
+      join(
+        classic.record.id,
+        classic.signingKey,
+        identityCard(stranger),
+        'A'.repeat(400),
+      ),
+    );
+
+    const hybrid = inviteRecord(owner, t.state, t.key, 'reader', true, t.at());
+    assert.ok(hybrid.record.body.type === 'invite');
+    t.add(
+      signRecord(owner, t.state.head, t.at(), {
+        ...hybrid.record.body,
+        kemPublicKey: toBase64Url(another.kemPublicKey),
+      }),
+    );
+    const hybridId = t.state.head ?? '';
+    t.add(
+      signRecord(admin, null, t.at(), {
+        type: 'requestJoin',
+        invite: hybridId,
+        card: identityCardV2(admin),
+        proof: joinProof(hybrid.signingKey, admin, hybridId),
+        name: 'A'.repeat(1500),
+      }),
+    );
+  });
+
+  it('takes a version 2 card through an older approval invite once the team is post-quantum', () => {
+    const t = team();
+    const invite = inviteRecord(owner, t.state, t.key, 'reader', true, t.at());
+    t.add(invite.record);
+    t.add(cardChangeRecord(owner, t.state, t.at()));
+    const pq = keyChangeRecord(owner, t.state, t.key, t.at(), true);
+    t.add(pq.record, pq.rootKey);
+    t.add(
+      signRecord(stranger, null, t.at(), {
+        type: 'requestJoin',
+        invite: invite.record.id,
+        card: identityCardV2(stranger),
+        proof: joinProof(invite.signingKey, stranger, invite.record.id),
+        name: null,
+      }),
+    );
+  });
+
+  it('lets nobody block a member’s move by showing their KEM key first, and refuses a key nobody can use', () => {
+    const t = team();
+    t.addPeople(owner, [
+      { identity: writer, role: 'writer' },
+      { identity: reader, role: 'reader' },
+    ]);
+    const v1 = fromBase64Url(identityCard(reader).slice('nod-id:v1:'.length));
+    const borrowed = Uint8Array.from([
+      ...v1,
+      ...writer.kemPublicKey,
+      ...sign(reader.signingKey, 'nod:sig:card:v2', [v1, writer.kemPublicKey]),
+    ]);
+    t.add(
+      signRecord(reader, t.state.head, t.at(), {
+        type: 'cardChange',
+        card: `nod-id:v2:${toBase64Url(borrowed)}`,
+      }),
+    );
+    t.add(cardChangeRecord(writer, t.state, t.at()));
+    t.add(cardChangeRecord(owner, t.state, t.at()));
+    const rotated = keyChangeRecord(owner, t.state, t.key, t.at(), true);
+    t.add(rotated.record, rotated.rootKey);
+    assert.deepEqual(keysOf(t.state, writer).current?.rootKey, rotated.rootKey);
+    assert.equal(keysOf(t.state, reader).current, null);
+
+    const invite = inviteRecord(owner, t.state, t.key, 'reader', true, t.at());
+    assert.ok(invite.record.body.type === 'invite');
+    refuse(
+      t.state,
+      signRecord(owner, t.state.head, t.at(), {
+        ...invite.record.body,
+        kemPublicKey: toBase64Url(new Uint8Array(1216)),
+      }),
+      /KEM key must be usable/,
+    );
+  });
+
+  it('seals a joiner’s name for a version 2 inviter with X-Wing', () => {
+    const sealed = sealJoinName(
+      {
+        publicKey: owner.publicKey,
+        wrappingPublicKey: owner.wrappingPublicKey,
+        kemPublicKey: owner.kemPublicKey,
+      },
+      'Sam',
+    );
+    assert.ok(fromBase64Url(sealed).length > 1120);
+    assert.equal(openJoinName(owner, sealed), 'Sam');
+    assert.equal(openJoinName(admin, sealed), null);
+    const classical = sealJoinName(
+      {
+        publicKey: owner.publicKey,
+        wrappingPublicKey: owner.wrappingPublicKey,
+        kemPublicKey: null,
+      },
+      'Sam',
+    );
+    assert.equal(fromBase64Url(classical).length, 32 + 3 + 16);
+    assert.equal(openJoinName(owner, classical), 'Sam');
+  });
+
+  it('takes `hybridOnly` only as true, so an old key change keeps its bytes', () => {
+    const t = team();
+    t.addPeople(owner, [{ identity: writer, role: 'writer' }]);
+    const change = keyChangeRecord(owner, t.state, t.key, t.at());
+    assert.ok(change.record.body.type === 'keyChange');
+    assert.equal('hybridOnly' in change.record.body.keyChange, false);
+    assert.equal(
+      parseAccessRecord({
+        ...recordJson(change.record),
+        body: {
+          type: 'keyChange',
+          keyChange: { ...change.record.body.keyChange, hybridOnly: false },
+        },
+      }),
+      null,
+    );
+  });
+});
+
+describe('reading a team list', () => {
+  // A record signed as a newer build would write it: a body this build
+  // doesn't know, signed over its own canonical bytes.
+  function signedUnknown(by: Identity, prev: string | null) {
+    const body = { type: 'later', what: 1 };
+    const unsignedJson = { author: hex(by), prev, at: 5, body };
+    return {
+      ...unsignedJson,
+      signature: toBase64Url(
+        sign(by.signingKey, 'nod:sig:acl:v1', [
+          new TextEncoder().encode(canonicalJson(unsignedJson)),
+        ]),
+      ),
+    };
+  }
+  const listOf = (items: unknown[]) =>
+    new TextEncoder().encode(JSON.stringify(items));
+  const broken = (error: unknown) =>
+    error instanceof Error &&
+    !(error instanceof NeedsNewerBuild) &&
+    /could not be read/.test(error.message);
+
+  it('says a newer Nod is needed only for a member’s signed record right after what it read', () => {
+    const { record } = rootRecord(owner, 1);
+    const root = recordJson(record);
+    assert.equal(parseTeamList(encodeAccessList([record]))[0]?.id, record.id);
+    assert.throws(
+      () => parseTeamList(listOf([root, signedUnknown(owner, record.id)])),
+      NeedsNewerBuild,
+    );
+    assert.throws(
+      () => parseTeamList(listOf([root, { body: { type: 'later' } }])),
+      broken,
+    );
+    assert.throws(
+      () => parseTeamList(listOf([root, signedUnknown(stranger, record.id)])),
+      broken,
+    );
+    assert.throws(
+      () =>
+        parseTeamList(listOf([root, signedUnknown(owner, 'ab'.repeat(32))])),
+      broken,
+    );
+    const tampered = { ...signedUnknown(owner, record.id), at: 6 };
+    assert.throws(() => parseTeamList(listOf([root, tampered])), broken);
+    assert.throws(
+      () => parseTeamList(listOf([signedUnknown(owner, null)])),
+      broken,
+    );
+    assert.throws(() => parseTeamList(listOf([{ ...root, at: 2 }])), broken);
   });
 });

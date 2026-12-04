@@ -16,7 +16,11 @@ import {
 } from '@nod/core/sync';
 import { messageOf } from '../message-of.ts';
 import type { MeetingStore } from '@nod/core/meetings';
-import type { SharedPlace, SharingSession } from '@nod/core/sharing';
+import {
+  farewellFile,
+  type SharedPlace,
+  type SharingSession,
+} from '@nod/core/sharing';
 
 export type StoredVault = {
   key: Uint8Array;
@@ -71,7 +75,8 @@ export function createSyncSession(options: {
   sharing?: Pick<
     SharingSession,
     'load' | 'sharesEngine' | 'round' | 'leaveDevice'
-  >;
+  > &
+    Partial<Pick<SharingSession, 'takePairingFloors'>>;
   sharedPlaceFor?: (vault: StoredVault) => SharedPlace;
 }) {
   const {
@@ -225,7 +230,15 @@ export function createSyncSession(options: {
   // haven't seen them. Best effort: the old place may be unreachable.
   async function leave(old: StoredVault, ids: string[]) {
     try {
-      await removePublishedFiles(transportFor(old), old.deviceId, ids);
+      await removePublishedFiles(
+        transportFor(old),
+        old.deviceId,
+        ids,
+        farewellFile(
+          { id: vaultIdOf(old.key), key: old.key, deviceId: old.deviceId },
+          now(),
+        ),
+      );
     } catch {
       return;
     }
@@ -309,7 +322,10 @@ export function createSyncSession(options: {
         generation += 1;
         vault = next;
         connection = null;
-        await sharing?.load(next);
+        await sharing?.load(same ? next : { ...next, restored: true });
+        // A new pairing waits, as a restored device does, before it changes
+        // a team, unless the offer carries the floors (0005).
+        await sharing?.takePairingFloors?.(pairing.floors ?? null);
         // Scanning a code is one deliberate ask of the place, and may be
         // another place; a relay still refusing says so again.
         waitUntil = 0;

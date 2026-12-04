@@ -147,9 +147,21 @@ export type SharingHandlersController = Omit<
   | 'sharesEngine'
   | 'round'
   | 'leaveDevice'
+  | 'closeDevice'
   | 'unreachableTeams'
   | 'endIdentity'
+  | 'pairingFloors'
+  | 'takePairingFloors'
 >;
+
+export function sharingStateOf(
+  controller: Pick<SharingController, 'snapshot' | 'restoreWait'>,
+): SharingState {
+  const state = controller.snapshot();
+  return state.status === 'ready'
+    ? { ...state, restoreWait: controller.restoreWait() }
+    : state;
+}
 
 // Everything that shows an identity, adds a person, widens someone's rights,
 // reaches a new host or stops a share runs through a dialog main draws, so a
@@ -239,7 +251,33 @@ export function createSharingHandlers(options: {
   }
 
   return {
-    getSharingState: (): SharingState => controller.snapshot(),
+    getSharingState: (): SharingState => sharingStateOf(controller),
+    // Only offered when no other device of the person is in sight, so the
+    // person is the one who can say the others are gone (0005).
+    stopRestoreWait: async (): Promise<boolean> => {
+      if (controller.restoreWait() !== 'confirm') {
+        throw new Error('This device isn’t waiting for you to confirm that');
+      }
+      return confirmed(
+        {
+          message: 'Did you lose your other devices?',
+          detail: [
+            'None of your other devices can be seen, though your teams list you. Until one of them shows up, this device can’t be sure it has seen every change to your teams, so it changes none.',
+            'If you lost them, this device trusts the team lists the relay serves from now on, as one restored from your recovery phrase alone does. If one is only switched off or offline, open Nod on it instead.',
+          ].join('\n\n'),
+          confirmLabel: 'I lost them',
+          cancelLabel: 'Cancel',
+        },
+        async () => {
+          if (controller.restoreWait() !== 'confirm') {
+            throw new Error(
+              'Another of your devices answered meanwhile, so this device no longer needs that',
+            );
+          }
+          await controller.stopWaiting();
+        },
+      );
+    },
     // The card is public; the dialog exists so what the user copies is the
     // card main holds, with the code they can read out to the other person.
     showIdentityCard: () =>
@@ -283,16 +321,24 @@ export function createSharingHandlers(options: {
         throw new Error('Unknown person');
       }
       const at = place();
+      const theyStopped = peer.peerStoppedAt !== null;
       await confirmed(
         {
-          message: `Stop sharing with ${peer.code}?`,
+          message: theyStopped
+            ? `Remove ${peer.code}?`
+            : `Stop sharing with ${peer.code}?`,
           detail: [
+            theyStopped ? 'They already stopped sharing with you.' : null,
             at
-              ? 'The copies this device put in the shared vault are removed, and nothing new travels either way.'
-              : 'No folder or relay is connected right now, so the copies this device put in the shared vault stay there; nothing new travels either way.',
-            'The other person keeps what they already received, as they would a sent email. The notes stay on this device, and are shared again if you add this person back.',
-          ].join('\n\n'),
-          confirmLabel: 'Stop sharing',
+              ? `The copies this device put in the shared vault are removed${theyStopped ? '' : ', and nothing new travels either way'}.`
+              : `No folder or relay is connected right now, so the copies this device put in the shared vault stay there${theyStopped ? '' : '; nothing new travels either way'}.`,
+            theyStopped
+              ? 'The notes stay on this device, and are shared again if you both add each other back.'
+              : 'The other person keeps what they already received, as they would a sent email. The notes stay on this device, and are shared again if you add this person back.',
+          ]
+            .filter((line) => line !== null)
+            .join('\n\n'),
+          confirmLabel: theyStopped ? 'Remove' : 'Stop sharing',
           cancelLabel: 'Cancel',
         },
         () => controller.stopPeer(identity, at),

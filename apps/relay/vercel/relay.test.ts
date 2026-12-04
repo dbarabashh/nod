@@ -24,6 +24,7 @@ import {
   teamVaultIdOf,
   type AccessState,
   type SignedAccessRecord,
+  parseAccessRecord,
 } from '@nod/core/sharing';
 import {
   accountsAddRecord,
@@ -1225,6 +1226,99 @@ describe('vercel relay team vaults', () => {
     assert.deepEqual(await at.list.read(), [root.record]);
   });
 
+  it('says what it accepts, and serves a list in pages after a record', async () => {
+    const { handle, startTeam, signed } = setUp();
+    const features = await handle(new Request(`${host}v1/features`));
+    assert.equal(features.status, 200);
+    assert.deepEqual(await features.json(), {
+      features: ['card:v2', 'wrap:v2', 'one-to-one:v2', 'list-pages'],
+    });
+    const { vaultId, root, at, key, state } = await startTeam();
+    const added = accountsAddRecord(
+      owner,
+      await state(),
+      key,
+      [{ card: identityCard(writer), role: 'writer' }],
+      start,
+    );
+    await at.list.append(added);
+    const page = await signed(
+      owner,
+      vaultId,
+      'GET',
+      `/acl?after=${root.record.id}`,
+    );
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('nod-list-last'), added.id);
+    assert.equal(page.headers.get('nod-list-more'), '0');
+    const body: unknown = await page.json();
+    assert.ok(Array.isArray(body));
+    assert.deepEqual(
+      body.map((record: unknown) => parseAccessRecord(record)?.id),
+      [added.id],
+    );
+    assert.equal(
+      (await signed(owner, vaultId, 'GET', `/acl?after=${'ab'.repeat(32)}`))
+        .status,
+      404,
+    );
+    const whole = await signed(owner, vaultId, 'GET', '/acl');
+    assert.equal(whole.headers.get('nod-list-last'), null);
+  });
+
+  it('lets a reader bind only a few folders, even writing to many at once', async () => {
+    const { place, startTeam } = setUp();
+    const { vaultId, at, key, state } = await startTeam();
+    await at.list.append(
+      accountsAddRecord(
+        owner,
+        await state(),
+        key,
+        [{ card: identityCard(reader), role: 'reader' }],
+        start,
+      ),
+    );
+    const files = place(reader, vaultId).transport;
+    const results = await Promise.allSettled(
+      [1, 2, 3, 4, 5, 6].map((n) =>
+        files.write(
+          `devices/${String(n).repeat(64)}/features.bin`,
+          sealedNote(key, reader),
+        ),
+      ),
+    );
+    assert.equal(
+      results.filter((result) => result.status === 'fulfilled').length,
+      4,
+    );
+  });
+
+  it('refuses a whole list larger than one response, which pages still serve', async () => {
+    const { startTeam, signed } = setUp({
+      ...defaultLimits,
+      wholeListBytes: 1000,
+    });
+    const { vaultId, root, at, key, state } = await startTeam();
+    await at.list.append(
+      accountsAddRecord(
+        owner,
+        await state(),
+        key,
+        [{ card: identityCard(writer), role: 'writer' }],
+        start,
+      ),
+    );
+    const whole = await signed(owner, vaultId, 'GET', '/acl');
+    assert.equal(whole.status, 413);
+    assert.equal(
+      await whole.text(),
+      'This team’s list is read in pages. Update Nod to open it.',
+    );
+    const page = await signed(owner, vaultId, 'GET', '/acl?after=');
+    assert.equal(page.status, 200);
+    assert.notEqual(page.headers.get('nod-list-last'), root.record.id);
+  });
+
   it('registers a team by its root record and refuses any other root', async () => {
     const { place, startTeam, handle, objects } = setUp();
     const { vaultId, root, at } = await startTeam();
@@ -1388,13 +1482,17 @@ describe('vercel relay team vaults', () => {
     await assert.rejects(place(another, vaultId).list.read(), NotAMember);
   });
 
-  it('serves the list to members with a version, and 304 while it stands', async () => {
-    const { startTeam, statuses, now } = setUp();
+  it('serves the list to members page by page, and then only what follows', async () => {
+    const { startTeam, statuses, now, sent } = setUp();
     const { at, state, key } = await startTeam();
     statuses.length = 0;
     const first = await at.list.read();
     const second = await at.list.read();
-    assert.deepEqual(statuses, [200, 304]);
+    assert.deepEqual(statuses, [200, 200, 200]);
+    assert.deepEqual(
+      sent.slice(-2).map(({ url }) => new URL(url).search),
+      ['?after=', `?after=${first.at(-1)?.id}`],
+    );
     assert.deepEqual(second, first);
     await at.list.append(
       accountsAddRecord(

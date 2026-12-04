@@ -6,11 +6,13 @@ export const publicKeyLength = 32;
 
 export type SigningPurpose =
   | 'nod:sig:card:v1'
+  | 'nod:sig:card:v2'
   | 'nod:sig:acl:v1'
   | 'nod:sig:file:v2'
   | 'nod:sig:relay:v1'
   | 'nod:sig:join:v1'
-  | 'nod:sig:invite:v1';
+  | 'nod:sig:invite:v1'
+  | 'nod:sig:invite:v2';
 
 // One identity key signs cards, access-list records, files, relay requests
 // and join proofs. Each message starts with the purpose and frames every

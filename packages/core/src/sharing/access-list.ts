@@ -3,7 +3,9 @@ import {
   bytesOf,
   fromBase64Url,
   fromHex,
+  hybridWrapLength,
   isIdentityHex,
+  kemPublicKeyLength,
   sign,
   textOf,
   toBase64Url,
@@ -33,7 +35,8 @@ export const keyIdLength = 16;
 const hexId = (bytes: number) => new RegExp(`^[0-9a-f]{${bytes * 2}}$`);
 const recordIdPattern = hexId(32);
 const keyIdPattern = hexId(keyIdLength);
-const maxNameLength = 400;
+const maxCardLength = 1888;
+const maxSealedNameLength = 2048;
 const maxAccounts = 64;
 
 // Only the one spelling each byte string has: base64url leaves unused bits
@@ -51,18 +54,31 @@ export function isBase64Url(value: unknown): value is string {
   }
 }
 
-// A wrapped root key is an ephemeral X25519 key, the 32-byte key and a tag;
-// a chain link is a version byte, a nonce, the old key and a tag. Exact
-// sizes keep a record from carrying kilobytes in a field that holds bytes.
-const wrapBytes = 32 + 32 + 16;
+// A wrapped root key is an ephemeral X25519 key, the 32-byte key and a tag,
+// or for a version 2 card an X-Wing ciphertext, the key and a tag; a chain
+// link is a version byte, a nonce, the old key and a tag. Exact sizes keep a
+// record from carrying kilobytes in a field that holds bytes.
+const classicalWrapBytes = 32 + 32 + 16;
 const chainBytes = 1 + 12 + 32 + 16;
 
 function isBytesOf(value: unknown, length: number): value is string {
   return isBase64Url(value) && fromBase64Url(value).length === length;
 }
 
+export function isClassicalWrap(value: unknown): value is string {
+  return isBytesOf(value, classicalWrapBytes);
+}
+
+export function isHybridWrap(value: unknown): value is string {
+  return isBytesOf(value, hybridWrapLength);
+}
+
 export function isWrap(value: unknown): value is string {
-  return isBytesOf(value, wrapBytes);
+  return isClassicalWrap(value) || isHybridWrap(value);
+}
+
+function isKemPublicKey(value: unknown): value is string {
+  return isBytesOf(value, kemPublicKeyLength);
 }
 
 function isChain(value: unknown): value is string {
@@ -89,11 +105,14 @@ export function isTeamVaultId(value: unknown): value is string {
 
 // A new root key, wrapped under every remaining member's wrapping key, with
 // the old key sealed under the new one so the chain back to the first
-// generation stays readable.
+// generation stays readable. `hybridOnly` is present only on the rotation
+// after which the list takes no classical wrap, so records written before
+// it keep the bytes, and so the ids, they were signed with.
 export type KeyChange = {
   keyId: string;
   wraps: Record<string, string>;
   chain: string;
+  hybridOnly?: true;
 };
 
 export type Account = { card: string; role: GrantedRole; wrap: string };
@@ -104,6 +123,7 @@ export type RecordBody =
       type: 'invite';
       signingPublicKey: string;
       wrappingPublicKey: string;
+      kemPublicKey?: string;
       role: GrantedRole;
       approval: boolean;
       wrap: string | null;
@@ -135,7 +155,8 @@ export type RecordBody =
   | { type: 'accountsRemove'; identities: string[]; keyChange: KeyChange }
   | { type: 'keyChange'; keyChange: KeyChange }
   | { type: 'requestRemove' }
-  | { type: 'ownerChange'; owner: string; role: 'admin' | 'writer' };
+  | { type: 'ownerChange'; owner: string; role: 'admin' | 'writer' }
+  | { type: 'cardChange'; card: string };
 
 export type RecordType = RecordBody['type'];
 
@@ -223,12 +244,13 @@ function isPublicKeyHex(value: unknown): value is string {
 
 function isName(value: unknown): value is string | null {
   return (
-    value === null || (isBase64Url(value) && value.length <= maxNameLength)
+    value === null ||
+    (isBase64Url(value) && value.length <= maxSealedNameLength)
   );
 }
 
 function isCard(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= maxNameLength;
+  return typeof value === 'string' && value.length <= maxCardLength;
 }
 
 function parseKeyChange(raw: unknown): KeyChange | null {
@@ -238,11 +260,13 @@ function parseKeyChange(raw: unknown): KeyChange | null {
   const keyId = field(raw, 'keyId');
   const chain = field(raw, 'chain');
   const rawWraps = field(raw, 'wraps');
+  const hybridOnly = field(raw, 'hybridOnly');
   if (
     !isKeyId(keyId) ||
     !isChain(chain) ||
     typeof rawWraps !== 'object' ||
-    rawWraps === null
+    rawWraps === null ||
+    !(hybridOnly === undefined || hybridOnly === true)
   ) {
     return null;
   }
@@ -253,7 +277,9 @@ function parseKeyChange(raw: unknown): KeyChange | null {
     }
     wraps[recipient] = wrap;
   }
-  return { keyId, wraps, chain };
+  return hybridOnly
+    ? { keyId, wraps, chain, hybridOnly }
+    : { keyId, wraps, chain };
 }
 
 function optionalKeyChange(raw: unknown): KeyChange | null | undefined {
@@ -284,12 +310,36 @@ function parseBody(raw: unknown): RecordBody | null {
       const role = get('role');
       const approval = get('approval');
       const wrap = get('wrap');
-      return isPublicKeyHex(signingPublicKey) &&
-        isPublicKeyHex(wrappingPublicKey) &&
-        isGrantedRole(role) &&
-        typeof approval === 'boolean' &&
-        (wrap === null || isWrap(wrap))
-        ? { type, signingPublicKey, wrappingPublicKey, role, approval, wrap }
+      const kemPublicKey = get('kemPublicKey');
+      if (
+        !isPublicKeyHex(signingPublicKey) ||
+        !isPublicKeyHex(wrappingPublicKey) ||
+        !isGrantedRole(role) ||
+        typeof approval !== 'boolean' ||
+        !(wrap === null || isWrap(wrap))
+      ) {
+        return null;
+      }
+      if (kemPublicKey === undefined) {
+        return {
+          type,
+          signingPublicKey,
+          wrappingPublicKey,
+          role,
+          approval,
+          wrap,
+        };
+      }
+      return isKemPublicKey(kemPublicKey)
+        ? {
+            type,
+            signingPublicKey,
+            wrappingPublicKey,
+            kemPublicKey,
+            role,
+            approval,
+            wrap,
+          }
         : null;
     }
     case 'inviteRevoke': {
@@ -426,8 +476,87 @@ function parseBody(raw: unknown): RecordBody | null {
         ? { type, owner, role }
         : null;
     }
+    case 'cardChange': {
+      const card = get('card');
+      return isCard(card) ? { type, card } : null;
+    }
     default:
       return null;
+  }
+}
+
+function jsonOf(value: unknown): Json | undefined {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items: Json[] = [];
+    for (const item of value) {
+      const json = jsonOf(item);
+      if (json === undefined) {
+        return undefined;
+      }
+      items.push(json);
+    }
+    return items;
+  }
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+  const entries: Array<[string, Json]> = [];
+  for (const [key, item] of Object.entries(value)) {
+    const json = jsonOf(item);
+    if (json === undefined) {
+      return undefined;
+    }
+    entries.push([key, json]);
+  }
+  // fromEntries defines own properties, so a `__proto__` key stays a key.
+  return Object.fromEntries(entries);
+}
+
+// A record this build can't parse whose signature still holds over its own
+// bytes: who wrote it, and after which record. Something only a newer build
+// writes looks like this; something a relay broke or made up doesn't.
+export function signedButUnknown(
+  raw: unknown,
+): { author: string; prev: string | null } | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const author = field(raw, 'author');
+  const prev = field(raw, 'prev');
+  const at = field(raw, 'at');
+  const signature = field(raw, 'signature');
+  let body: Json | undefined;
+  try {
+    body = jsonOf(field(raw, 'body'));
+  } catch {
+    return null;
+  }
+  if (
+    typeof author !== 'string' ||
+    !isIdentityHex(author) ||
+    !(prev === null || isRecordId(prev)) ||
+    typeof at !== 'number' ||
+    !isBase64Url(signature) ||
+    body === undefined
+  ) {
+    return null;
+  }
+  try {
+    return verify(fromHex(author), fromBase64Url(signature), 'nod:sig:acl:v1', [
+      bytesOf(canonicalJson({ author, prev, at, body })),
+    ])
+      ? { author, prev }
+      : null;
+  } catch {
+    return null;
   }
 }
 

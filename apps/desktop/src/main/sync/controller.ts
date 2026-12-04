@@ -1,9 +1,15 @@
+import {
+  farewellFile,
+  parseFeaturesPath,
+  type SuccessorCards,
+} from '@nod/core/sharing';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { DocumentState } from '@nod/core/meetings';
 import {
   fileKeyOf,
   identityCard,
+  identityCardV2,
   identityOf,
   keyFromRecoveryPhrase,
   randomKey,
@@ -128,10 +134,12 @@ export function createSyncController(options: {
     | 'sharesEngine'
     | 'round'
     | 'leaveDevice'
+    | 'closeDevice'
     | 'unreachableTeams'
     | 'endIdentity'
     | 'snapshot'
-  >;
+  > &
+    Partial<Pick<SharingController, 'pairingFloors'>>;
   // A second session, apart from the one the app shows, that a hand-over
   // left unfinished loads the old identity into, so nothing the user does in
   // the meantime runs as an identity that is ending.
@@ -298,7 +306,12 @@ export function createSyncController(options: {
       }
     }
     if (from) {
-      await removePublishedFiles(from.transport, current.deviceId, heldIds());
+      await removePublishedFiles(
+        from.transport,
+        current.deviceId,
+        heldIds(),
+        farewellFile(current, now()),
+      );
     }
   }
 
@@ -317,8 +330,41 @@ export function createSyncController(options: {
     await settings.save(next);
     vault = next;
     connection = null;
-    await sharing?.load(next);
+    vault = await loadSharing(next);
+    if (vault !== next) {
+      await settings.save(vault);
+    }
     await connect();
+  }
+
+  // A vault from entered words is restored: this device has seen none of
+  // its teams, so it waits for another device's floors (0005), from the
+  // first load with a folder or relay; without one there is no other
+  // device to wait for. Returns the vault to keep, which the caller saves.
+  async function loadSharing(target: Vault): Promise<Vault> {
+    const restored =
+      target.restorePending === true && target.transport !== null;
+    const loaded = await sharing?.load({
+      ...target,
+      ...(restored ? { restored: true } : {}),
+      ...(target.transport ? {} : { noPlace: true }),
+    });
+    return restored && loaded === true
+      ? { ...target, restorePending: false }
+      : target;
+  }
+
+  async function reloadSharing() {
+    const current = vault;
+    if (!current) {
+      await sharing?.load(null);
+      return;
+    }
+    const loaded = await loadSharing(current);
+    if (loaded !== current && vault === current) {
+      vault = loaded;
+      await settings.save(loaded);
+    }
   }
 
   // The session reports what went partly wrong in its state, which loading
@@ -391,7 +437,7 @@ export function createSyncController(options: {
         return;
       }
       const ended = await ending.endIdentity(placeOf(next.transport), {
-        card: identityCard(identityOf(next.key)),
+        ...successorCards(next.key),
         vaultId: next.id,
       });
       const snapshot = ending.snapshot();
@@ -409,7 +455,7 @@ export function createSyncController(options: {
     } finally {
       await ending?.load(null).catch(() => undefined);
       if (unloaded) {
-        await sharing?.load(vault).catch(() => undefined);
+        await reloadSharing().catch(() => undefined);
       }
       busy = false;
     }
@@ -474,7 +520,10 @@ export function createSyncController(options: {
     if (current.transport) {
       throw new Error('Stop syncing before choosing another place');
     }
-    const next = { ...current, transport };
+    let next: Vault = { ...current, transport };
+    if (next.restorePending) {
+      next = await loadSharing(next);
+    }
     const opened = await connectionFor(next, transport);
     await settings.save(next);
     vault = next;
@@ -512,7 +561,7 @@ export function createSyncController(options: {
       } catch (failure) {
         unreadable = messageOf(failure);
       }
-      await sharing?.load(vault);
+      await reloadSharing();
     },
     sharedPlace,
     state: (): SyncState => {
@@ -625,7 +674,10 @@ export function createSyncController(options: {
             left.trouble &&
             `This device’s shared copies weren’t all removed: ${left.trouble}`;
         }
-        await adopt(vaultOf(key, current?.transport ?? null, true));
+        await adopt({
+          ...vaultOf(key, current?.transport ?? null, true),
+          restorePending: true,
+        });
         unreadable = null;
       }),
     useFolder: (folder: string) =>
@@ -676,7 +728,7 @@ export function createSyncController(options: {
         const ended = await sharingStep(
           () =>
             sharing?.endIdentity(old ? placeOf(current.transport) : null, {
-              card: identityCard(identityOf(next.key)),
+              ...successorCards(next.key),
               vaultId: next.id,
             }),
           null,
@@ -695,7 +747,7 @@ export function createSyncController(options: {
         }
         vault = saved;
         connection = null;
-        await sharing?.load(next);
+        await loadSharing(next);
         const sharingTrouble = ended.trouble;
         if (old) {
           let kept: string | null = null;
@@ -704,6 +756,7 @@ export function createSyncController(options: {
               old.transport,
               current.deviceId,
               heldIds(),
+              farewellFile(current, now()),
             );
           } catch (failure) {
             kept = `This device’s copies stayed in the old place: ${messageOf(failure)}`;
@@ -743,9 +796,13 @@ export function createSyncController(options: {
       if (current.transport?.kind !== 'relay') {
         throw new Error('Connect a relay before pairing a phone');
       }
+      // The phone holds every team to the rotations this computer saw
+      // (0005); without them it waits for another device's.
+      const floors = sharing?.pairingFloors?.() ?? null;
       return {
         key: current.key,
         relayUrl: assertPairingRelay(current.transport.url),
+        ...(floors ? { floors } : {}),
       };
     },
     confirmRecoveryPhrase: () =>
@@ -754,8 +811,9 @@ export function createSyncController(options: {
         vault = { ...requireVault(), recoveryConfirmed: true };
         await settings.save(vault);
       }),
-    // The other devices that have meetings in the vault, as the vault shows
-    // them: there is no name to show, only what they put there and when.
+    // The other devices with files in the vault, as the vault shows them:
+    // there is no name to show, only what they put there and when. One with
+    // no meetings still counts, since a restored device waits on it (0005).
     devices: async (): Promise<SyncDevice[]> => {
       const current = requireVault();
       if (!current.transport) {
@@ -768,18 +826,19 @@ export function createSyncController(options: {
       }
       const byDevice = new Map<string, SyncDevice>();
       for (const file of await at.transport.list(devicesPrefix())) {
-        const parsed = parseMeetingPath(file.path);
-        if (!parsed || parsed.deviceId === current.deviceId) {
+        const meeting = parseMeetingPath(file.path);
+        const deviceId = meeting?.deviceId ?? deviceOfOwnFile(file.path);
+        if (!deviceId || deviceId === current.deviceId) {
           continue;
         }
-        const seen = byDevice.get(parsed.deviceId) ?? {
-          id: parsed.deviceId,
+        const seen = byDevice.get(deviceId) ?? {
+          id: deviceId,
           meetings: 0,
           lastChangedAt: 0,
         };
-        byDevice.set(parsed.deviceId, {
+        byDevice.set(deviceId, {
           ...seen,
-          meetings: seen.meetings + 1,
+          meetings: seen.meetings + (meeting ? 1 : 0),
           lastChangedAt: Math.max(seen.lastChangedAt, file.changedAt),
         });
       }
@@ -823,8 +882,12 @@ export function createSyncController(options: {
         }
         const files = [
           ...meetings,
-          ...listing.filter((file) => parseSharesPath(file.path) === deviceId),
+          ...listing.filter((file) => deviceOfOwnFile(file.path) === deviceId),
         ];
+        // Recorded before anything goes, so a device whose files are gone is
+        // never left counting in what this person reads (0005); a closing
+        // undoes itself if the device writes again.
+        await sharing?.closeDevice(deviceId);
         // Devices don't write back what another device holds, so this one
         // may have no copy of its own of a meeting only that device had. A
         // round that no longer counts that device's files writes those
@@ -901,4 +964,13 @@ export function createSyncController(options: {
       return round;
     },
   };
+}
+
+function deviceOfOwnFile(file: string): string | null {
+  return parseSharesPath(file) ?? parseFeaturesPath(file);
+}
+
+function successorCards(key: Uint8Array): SuccessorCards {
+  const identity = identityOf(key);
+  return { card: identityCard(identity), cardV2: identityCardV2(identity) };
 }

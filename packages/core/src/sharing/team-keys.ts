@@ -1,19 +1,25 @@
 import { equalBytes, randomBytes } from '@noble/ciphers/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import {
   bytesOf,
   fromBase64Url,
   fromHex,
+  hybridWrapLength,
   keyLength,
   open,
   openFor,
+  openForKem,
+  parseIdentityCard,
   randomKey,
   seal,
   sealFor,
+  sealForKem,
   sign,
   textOf,
   toBase64Url,
   toHex,
   type Identity,
+  type IdentityCard,
 } from '../crypto/index.ts';
 import { keyIdLength, type KeyChange, type RecordType } from './access-list.ts';
 import type { AccessState, Generation } from './access-list-validator.ts';
@@ -29,6 +35,44 @@ export function newRootKey(): Uint8Array {
   return randomKey();
 }
 
+// Whom a key is wrapped for: a wrapping key, which also names the wrap in a
+// record, and a KEM key when their card is version 2.
+export type Recipient = {
+  wrappingPublicKey: string;
+  kemPublicKey: string | null;
+};
+
+export function recipientOf(card: IdentityCard): Recipient {
+  return {
+    wrappingPublicKey: toHex(card.wrappingPublicKey),
+    kemPublicKey: card.kemPublicKey ? toBase64Url(card.kemPublicKey) : null,
+  };
+}
+
+export function recipientOfCard(card: string): Recipient {
+  const parsed = parseIdentityCard(card);
+  if (!parsed) {
+    throw new Error('That is not an identity card');
+  }
+  return recipientOf(parsed);
+}
+
+export type WrapKeys = {
+  wrappingKey: Uint8Array;
+  wrappingPublicKey: string;
+  kemSecretKey: Uint8Array | null;
+  kemPublicKey: string | null;
+};
+
+export function wrapKeysOf(identity: Identity): WrapKeys {
+  return {
+    wrappingKey: identity.wrappingKey,
+    wrappingPublicKey: toHex(identity.wrappingPublicKey),
+    kemSecretKey: identity.kemSecretKey,
+    kemPublicKey: toBase64Url(identity.kemPublicKey),
+  };
+}
+
 // The vault id is part of every wrap but the root's, which is written before
 // the vault has an id (the id is the root's hash); a root wrap is bound by
 // its key id, random and introduced once.
@@ -41,40 +85,79 @@ function wrapContext(
   return `nod:wrap:${vaultId}:${type}:${keyId}:${recipientWrappingPublicKey}`;
 }
 
+function hybridWrapContext(
+  vaultId: string,
+  type: RecordType,
+  keyId: string,
+  recipientWrappingPublicKey: string,
+  recipientKemPublicKey: string,
+): string {
+  const kem = toHex(sha256(fromBase64Url(recipientKemPublicKey)));
+  return `nod:wrap:v2:${vaultId}:${type}:${keyId}:${recipientWrappingPublicKey}:${kem}`;
+}
+
 // The root key of one generation, for one recipient, in one record of one
 // vault: the context names all four, so a wrap can't be replayed anywhere
 // else.
 export function wrapRootKey(
-  recipientWrappingPublicKey: string,
+  recipient: Recipient,
   rootKey: Uint8Array,
   type: RecordType,
   keyId: string,
   vaultId: string,
 ): string {
+  const { wrappingPublicKey, kemPublicKey } = recipient;
   return toBase64Url(
-    sealFor(
-      fromHex(recipientWrappingPublicKey),
-      rootKey,
-      wrapContext(vaultId, type, keyId, recipientWrappingPublicKey),
-    ),
+    kemPublicKey
+      ? sealForKem(
+          fromBase64Url(kemPublicKey),
+          rootKey,
+          hybridWrapContext(
+            vaultId,
+            type,
+            keyId,
+            wrappingPublicKey,
+            kemPublicKey,
+          ),
+        )
+      : sealFor(
+          fromHex(wrappingPublicKey),
+          rootKey,
+          wrapContext(vaultId, type, keyId, wrappingPublicKey),
+        ),
   );
 }
 
 export function unwrapRootKey(
-  wrappingKey: Uint8Array,
-  wrappingPublicKey: string,
+  keys: WrapKeys,
   wrapped: string,
   type: RecordType,
   keyId: string,
   vaultId: string,
 ): Uint8Array | null {
   try {
-    const key = openFor(
-      wrappingKey,
-      fromBase64Url(wrapped),
-      wrapContext(vaultId, type, keyId, wrappingPublicKey),
-    );
-    return key.length === keyLength ? key : null;
+    const bytes = fromBase64Url(wrapped);
+    const key =
+      bytes.length === hybridWrapLength
+        ? keys.kemSecretKey && keys.kemPublicKey
+          ? openForKem(
+              keys.kemSecretKey,
+              bytes,
+              hybridWrapContext(
+                vaultId,
+                type,
+                keyId,
+                keys.wrappingPublicKey,
+                keys.kemPublicKey,
+              ),
+            )
+          : null
+        : openFor(
+            keys.wrappingKey,
+            bytes,
+            wrapContext(vaultId, type, keyId, keys.wrappingPublicKey),
+          );
+    return key?.length === keyLength ? key : null;
   } catch {
     return null;
   }
@@ -98,6 +181,7 @@ export function keyChangeFor(
   type: RecordType,
   from: { keyId: string; rootKey: Uint8Array },
   keep: (identity: string) => boolean = () => true,
+  hybridOnly = false,
 ): { change: KeyChange; rootKey: Uint8Array } {
   const keyId = newKeyId();
   const rootKey = newRootKey();
@@ -105,7 +189,7 @@ export function keyChangeFor(
   for (const member of Object.values(state.members)) {
     if (keep(member.identity)) {
       wraps[member.wrappingPublicKey] = wrapRootKey(
-        member.wrappingPublicKey,
+        member,
         rootKey,
         type,
         keyId,
@@ -113,18 +197,13 @@ export function keyChangeFor(
       );
     }
   }
+  const chain = toBase64Url(
+    seal(rootKey, from.rootKey, chainContext(state.vaultId, from.keyId, keyId)),
+  );
   return {
-    change: {
-      keyId,
-      wraps,
-      chain: toBase64Url(
-        seal(
-          rootKey,
-          from.rootKey,
-          chainContext(state.vaultId, from.keyId, keyId),
-        ),
-      ),
-    },
+    change: hybridOnly
+      ? { keyId, wraps, chain, hybridOnly: true }
+      : { keyId, wraps, chain },
     rootKey,
   };
 }
@@ -143,12 +222,11 @@ function unwrapFor(
   identity: Identity,
   generation: Generation,
 ): Uint8Array | null {
-  const mine = toHex(identity.wrappingPublicKey);
-  const wrap = generation.wraps[mine];
+  const keys = wrapKeysOf(identity);
+  const wrap = generation.wraps[keys.wrappingPublicKey];
   return wrap
     ? unwrapRootKey(
-        identity.wrappingKey,
-        mine,
+        keys,
         wrap.wrapped,
         wrap.type,
         generation.keyId,
@@ -258,24 +336,31 @@ const nameContext = 'nod:join-name:v1';
 
 // The name a joiner chose, readable by the inviter alone; the relay and the
 // other members see only its wrap.
-export function sealJoinName(
-  inviterWrappingPublicKey: Uint8Array,
-  name: string,
-): string {
+export function sealJoinName(inviter: IdentityCard, name: string): string {
   return toBase64Url(
-    sealFor(inviterWrappingPublicKey, bytesOf(name), nameContext),
+    inviter.kemPublicKey
+      ? sealForKem(inviter.kemPublicKey, bytesOf(name), nameContext)
+      : sealFor(inviter.wrappingPublicKey, bytesOf(name), nameContext),
   );
 }
 
+// Which seal a name used isn't marked; both are authenticated, so the one
+// that doesn't fit simply fails to open.
 export function openJoinName(
   identity: Identity,
   sealed: string,
 ): string | null {
-  try {
-    return textOf(
-      openFor(identity.wrappingKey, fromBase64Url(sealed), nameContext),
-    );
-  } catch {
-    return null;
+  const attempts = [
+    (bytes: Uint8Array) =>
+      openForKem(identity.kemSecretKey, bytes, nameContext),
+    (bytes: Uint8Array) => openFor(identity.wrappingKey, bytes, nameContext),
+  ];
+  for (const attempt of attempts) {
+    try {
+      return textOf(attempt(fromBase64Url(sealed)));
+    } catch {
+      continue;
+    }
   }
+  return null;
 }

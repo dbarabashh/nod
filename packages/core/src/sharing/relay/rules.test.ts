@@ -3,7 +3,12 @@ import { describe, it } from 'node:test';
 import { bytesOf, toBase64Url } from '../../crypto/encoding.ts';
 import { identityCard, identityOf } from '../../crypto/identity.ts';
 import { relayRequestWindowMs } from '../../crypto/relay-request.ts';
-import { teamVaultIdOf, type GrantedRole } from '../access-list.ts';
+import {
+  parseAccessRecord,
+  recordJson,
+  teamVaultIdOf,
+  type GrantedRole,
+} from '../access-list.ts';
 import type { AccessState } from '../access-list-validator.ts';
 import {
   accountsAddRecord,
@@ -31,6 +36,7 @@ import {
   isTeamFilePath,
   isVaultFilePath,
   joinStatusFor,
+  listPage,
   maxTeamMembers,
   mayRemoveTeamFile,
   nextInviteFiles,
@@ -39,6 +45,7 @@ import {
   parseBindings,
   parseInviteTimes,
   parseHourCounts,
+  readerFolderRefusal,
   parseJsonBytes,
   parseLiveNonces,
   relayRoute,
@@ -136,15 +143,38 @@ describe('relay routes and limits', () => {
   });
 
   it('caps each route’s body at what the app sends there', () => {
-    assert.equal(bodyLimitFor('acl', 100), 256 * 1024);
+    assert.equal(bodyLimitFor('acl', 100), 1024 * 1024);
     assert.equal(bodyLimitFor('invites', 100), 8 * 1024);
     assert.equal(bodyLimitFor('files', 100), 100);
     assert.equal(bodyLimitFor(undefined, 100), 100);
+    assert.equal(
+      bodyLimitFor('files', 1 << 20, `devices/${d1}/features.bin`),
+      64 * 1024,
+    );
+    assert.equal(
+      bodyLimitFor('files', 1 << 20, 'devices/laptop/card.bin'),
+      4096,
+    );
+    assert.equal(
+      bodyLimitFor('files', 1 << 20, 'devices/laptop/kem.bin'),
+      4096,
+    );
+    assert.equal(
+      bodyLimitFor('files', 1 << 20, 'devices/laptop/stopped.bin'),
+      4096,
+    );
+    assert.equal(
+      bodyLimitFor('files', 1 << 20, 'devices/laptop/notes/features.bin'),
+      1 << 20,
+    );
   });
 
   it('knows which files a team vault holds and whose folder they are in', () => {
     assert.equal(isTeamFilePath(`devices/${d1}/notes/n1.bin`), true);
     assert.equal(isTeamFilePath(`devices/${d1}/members.bin`), true);
+    assert.equal(isTeamFilePath(`devices/${d1}/features.bin`), true);
+    assert.equal(isTeamFilePath('devices/laptop/features.bin'), false);
+    assert.equal(isTeamFilePath(`devices/${d1}/card.bin`), false);
     for (const path of [
       `devices/${d1}/meetings/m1.bin`,
       `devices/${d1}/closed.json`,
@@ -171,6 +201,10 @@ describe('relay routes and limits', () => {
       'devices/laptop/notes/n1.bin',
       'devices/laptop/closed.json',
       'devices/laptop/shares.bin',
+      'devices/laptop/features.bin',
+      'devices/laptop/card.bin',
+      'devices/laptop/kem.bin',
+      'devices/laptop/stopped.bin',
     ]) {
       assert.equal(isVaultFilePath(path), true, path);
     }
@@ -178,6 +212,8 @@ describe('relay routes and limits', () => {
       'pairing/r1/offer.json',
       'devices/laptop/meetings/deep/m1.bin',
       'devices/laptop/members.bin',
+      'devices/laptop/notes/stopped.bin.tmp',
+      'devices/laptop/stopped.json',
       'devices/../token',
       'other.bin',
     ]) {
@@ -314,7 +350,128 @@ describe('appending to a team’s list', () => {
   });
 });
 
+describe('reading a list in pages', () => {
+  const idsOf = (body: Uint8Array): string[] => {
+    const raw: unknown = JSON.parse(new TextDecoder().decode(body));
+    assert.ok(Array.isArray(raw));
+    return raw.map((record: unknown) => recordIdOf(record));
+  };
+  const recordIdOf = (raw: unknown): string => {
+    const parsed = parseAccessRecord(raw);
+    assert.ok(parsed);
+    return parsed.id;
+  };
+
+  it('returns the records after the one named, a page at a time, and nothing for one it lacks', () => {
+    const root = rootRecord(owner, at);
+    const vaultId = teamVaultIdOf(root.record);
+    const key: CurrentKey = { keyId: root.keyId, rootKey: root.rootKey };
+    let state = stateOf(checkAppend(null, hex(owner), root.record, vaultId));
+    const records = [root.record];
+    for (const [index, person] of [admin, writer, reader].entries()) {
+      const added = accountsAddRecord(
+        owner,
+        state,
+        key,
+        [{ card: identityCard(person), role: 'reader' }],
+        at + index + 1,
+      );
+      state = stateOf(checkAppend(state, hex(owner), added, vaultId));
+      records.push(added);
+    }
+    const ids = records.map((record) => record.id);
+    const size = (record: (typeof records)[number]) =>
+      bytesOf(JSON.stringify(recordJson(record))).length;
+    // Room for two records and the brackets and comma, not three.
+    const pageBytes = 2 + size(records[1] ?? root.record) * 2 + 1 + 10;
+
+    const first = listPage(records, ids[0] ?? '', pageBytes);
+    assert.ok(first);
+    assert.deepEqual(idsOf(first.body), [ids[1], ids[2]]);
+    assert.equal(first.last, ids[2]);
+    assert.equal(first.more, true);
+    const second = listPage(records, first.last, pageBytes);
+    assert.ok(second);
+    assert.deepEqual(idsOf(second.body), [ids[3]]);
+    assert.equal(second.last, ids[3]);
+    assert.equal(second.more, false);
+
+    const fromStart = listPage(records, '');
+    assert.ok(fromStart);
+    assert.deepEqual(idsOf(fromStart.body), ids);
+    assert.equal(fromStart.more, false);
+
+    const end = listPage(records, ids[3] ?? '');
+    assert.ok(end);
+    assert.equal(new TextDecoder().decode(end.body), '[]');
+    assert.equal(end.last, ids[3]);
+    assert.equal(end.more, false);
+
+    assert.equal(listPage(records, 'ab'.repeat(32)), null);
+    const tiny = listPage(records, '', 10);
+    assert.ok(tiny);
+    assert.deepEqual(idsOf(tiny.body), [ids[0]]);
+    assert.equal(tiny.more, true);
+  });
+});
+
 describe('writing and removing team files', () => {
+  it('lets a reader bind only a few device folders', () => {
+    const { state } = team();
+    const folder = (n: number) => String(n).repeat(64);
+    const bindings: Record<string, string> = {
+      [folder(1)]: hex(reader),
+      [folder(2)]: hex(reader),
+      [folder(3)]: hex(reader),
+      [folder(4)]: hex(writer),
+    };
+    assert.equal(
+      readerFolderRefusal(state, hex(reader), bindings, folder(5)),
+      null,
+    );
+    bindings[folder(5)] = hex(reader);
+    assert.equal(
+      readerFolderRefusal(state, hex(reader), bindings, folder(1)),
+      null,
+    );
+    const refused = readerFolderRefusal(
+      state,
+      hex(reader),
+      bindings,
+      folder(6),
+    );
+    assert.equal(refused?.status, 403);
+    assert.equal(refused?.reason, 'a reader writes from a few devices only');
+    assert.equal(
+      readerFolderRefusal(state, hex(writer), bindings, folder(6)),
+      null,
+    );
+  });
+
+  it('lets a reader write only what their devices read, and only a small file', () => {
+    const { state, key } = team();
+    const features = `devices/${d1}/features.bin`;
+    assert.deepEqual(
+      authorizeTeamWrite(state, hex(reader), features, sealedNote(key, reader)),
+      { ok: true },
+    );
+    const refused = authorizeTeamWrite(
+      state,
+      hex(reader),
+      `devices/${d1}/notes/n1.bin`,
+      sealedNote(key, reader),
+    );
+    assert.equal(refused.ok, false);
+    assert.equal(refused.ok ? 0 : refused.status, 403);
+    const large = authorizeTeamWrite(
+      state,
+      hex(writer),
+      features,
+      sealedNote(key, writer, 'x'.repeat(1024)),
+    );
+    assert.equal(large.ok ? 0 : large.status, 413);
+  });
+
   it('lets writers publish signed files under the current key, at team paths', () => {
     const { state, key } = team();
     const note = `devices/${d1}/notes/n1.bin`;

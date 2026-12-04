@@ -79,7 +79,24 @@ export function oneToOneVault(
   identity: Identity,
   peer: IdentityCard,
 ): OneToOneVault {
-  const rootKey = oneToOneRootKey(identity, peer);
+  return vaultOfRootKey(oneToOneRootKey(identity, peer), identity, peer);
+}
+
+// The vault the two move to once the lower identity's KEM ciphertext is
+// confirmed: the same derivation from root key2 instead of 0003's root key.
+export function oneToOneVaultV2(
+  identity: Identity,
+  peer: IdentityCard,
+  rootKey2: Uint8Array,
+): OneToOneVault {
+  return vaultOfRootKey(rootKey2, identity, peer);
+}
+
+function vaultOfRootKey(
+  rootKey: Uint8Array,
+  identity: Identity,
+  peer: IdentityCard,
+): OneToOneVault {
   return {
     id: vaultIdOf(rootKey),
     rootKey,

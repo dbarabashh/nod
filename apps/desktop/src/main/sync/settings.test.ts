@@ -38,6 +38,11 @@ describe('sync settings', () => {
     const local = vault();
     await settings.save(local);
     assert.deepEqual(await settings.load(), local);
+    const pending = { ...vault(), restorePending: true };
+    await settings.save(pending);
+    assert.deepEqual(await settings.load(), pending);
+    await settings.save({ ...pending, restorePending: false });
+    assert.equal((await settings.load())?.restorePending, undefined);
     const plain = await readFile(join(dir(), 'sync.json'), 'utf8');
     assert.equal(
       plain.includes(Buffer.from(saved.key).toString('base64')),

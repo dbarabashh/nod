@@ -70,6 +70,50 @@ describe('shares store', () => {
     assert.equal(store.shares().peers[0]?.stoppedAt, 7);
   });
 
+  it('keeps the sets it was given, sealed, across a reload', async () => {
+    const memory = memoryFile();
+    const store = createSharesStore({ file: memory.file, cipher });
+    await store.load();
+    assert.deepEqual(store.sets(), {
+      devices: [],
+      seen: [],
+      closedDevices: [],
+      moved: [],
+      movedAt: [],
+      peerKems: [],
+      secondKeys: [],
+      teamFloors: [],
+      droppedFloors: [],
+    });
+    await store.addDevice('laptop', 12);
+    await store.addClosedDevice('phone', 42);
+    await store.addMovedPeer(identityHex(bob.publicKey), 77);
+    await store.addPeerKem(identityHex(bob.publicKey), 'ab'.repeat(32));
+    await store.addSecondKey(identityHex(bob.publicKey), 'ff'.repeat(32), 80);
+    await store.addSecondKey(identityHex(bob.publicKey), '12'.repeat(32), 81);
+    const added = await store.addTeamFloor('cd'.repeat(16), 'ef'.repeat(32));
+    const expected = {
+      devices: ['laptop'],
+      seen: [{ device: 'laptop', at: 12 }],
+      closedDevices: [{ device: 'phone', at: 42 }],
+      moved: [identityHex(bob.publicKey)],
+      movedAt: [{ identity: identityHex(bob.publicKey), at: 77 }],
+      peerKems: [
+        { identity: identityHex(bob.publicKey), kem: 'ab'.repeat(32) },
+      ],
+      secondKeys: [
+        { identity: identityHex(bob.publicKey), rootKey2: '12'.repeat(32) },
+        { identity: identityHex(bob.publicKey), rootKey2: 'ff'.repeat(32) },
+      ],
+      teamFloors: [{ vaultId: 'cd'.repeat(16), recordId: 'ef'.repeat(32) }],
+      droppedFloors: [],
+    };
+    assert.deepEqual(added, expected);
+    const again = createSharesStore({ file: memory.file, cipher });
+    await again.load();
+    assert.deepEqual(again.sets(), expected);
+  });
+
   it('refuses a copy that is not a shares list', async () => {
     const memory = memoryFile();
     const store = createSharesStore({ file: memory.file, cipher });

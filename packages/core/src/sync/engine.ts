@@ -25,7 +25,7 @@ import {
 
 // Far above any real meeting, so a planted huge file is refused before it is
 // read into memory.
-const maxDocumentBytes = 16 * 1024 * 1024;
+export const maxDocumentBytes = 16 * 1024 * 1024;
 
 // What sync needs from the store that keeps documents of one kind on this
 // device.

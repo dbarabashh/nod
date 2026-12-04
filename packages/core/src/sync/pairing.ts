@@ -29,6 +29,11 @@ export type PairingCode = {
 export type PairingOffer = {
   key: Uint8Array;
   relayUrl: string;
+  // The post-quantum rotations the computer saw in its teams (0005), as a
+  // 16-byte vault id and a 16-byte record id prefix in hex. Absent when the
+  // computer had none to give or the offer had no room: the phone then
+  // waits for another device's floors before it changes a team.
+  floors?: string[];
 };
 
 const prefix = 'nod-pair:v3:';
@@ -36,6 +41,7 @@ const maxCodeLength = 512;
 export const maxPairingHosts = 4;
 const encodedSecret = /^[A-Za-z0-9_-]{43}$/;
 const offerContext = 'nod:pair-offer';
+export const maxOfferBytes = 4 * 1024;
 
 // Pairing needs the phone on the computer's own network, so only private and
 // link-local IPv4 addresses are accepted: a code can't send the phone to the
@@ -125,6 +131,12 @@ export function readPairingCode(text: string): PairingCode {
   return { secret, port: portNumber, hosts };
 }
 
+const floorPattern = /^[0-9a-f]{64}$/;
+const maxFloors = 64;
+
+// Builds before release A read at most `maxOfferBytes` of the sealed offer,
+// and only its `key` and `relayUrl`, so floors go in only while the whole
+// sealed offer, nonce and tag included, still fits.
 export function sealPairingOffer(
   secret: Uint8Array,
   offer: PairingOffer,
@@ -132,16 +144,43 @@ export function sealPairingOffer(
   if (offer.key.length !== keyLength) {
     throw new Error('Only a vault key can be paired');
   }
-  return seal(
-    pairingOfferKey(secret),
-    bytesOf(
-      JSON.stringify({
-        key: toBase64(offer.key),
-        relayUrl: assertPairingRelay(offer.relayUrl),
-      }),
-    ),
-    offerContext,
+  const sealOf = (floors: string[] | null) =>
+    seal(
+      pairingOfferKey(secret),
+      bytesOf(
+        JSON.stringify({
+          key: toBase64(offer.key),
+          relayUrl: assertPairingRelay(offer.relayUrl),
+          ...(floors === null ? {} : { floors }),
+        }),
+      ),
+      offerContext,
+    );
+  const floors = offer.floors ?? null;
+  if (
+    floors !== null &&
+    floors.length <= maxFloors &&
+    floors.every((floor) => floorPattern.test(floor))
+  ) {
+    const sealed = sealOf(floors);
+    if (sealed.length <= maxOfferBytes) {
+      return sealed;
+    }
+  }
+  return sealOf(null);
+}
+
+// Floors that don't parse count as left out, which only makes the phone
+// wait.
+function floorsOf(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > maxFloors) {
+    return null;
+  }
+  const floors = raw.filter(
+    (floor): floor is string =>
+      typeof floor === 'string' && floorPattern.test(floor),
   );
+  return floors.length === raw.length ? floors : null;
 }
 
 // Opens only with the secret from the code, so whatever else answers on the
@@ -172,10 +211,12 @@ export function openPairingOffer(
   if (bytes.length !== keyLength) {
     throw invalid();
   }
-  return { key: bytes, relayUrl: assertPairingRelay(relayUrl) };
+  const floors = floorsOf(Reflect.get(raw, 'floors'));
+  return floors === null
+    ? { key: bytes, relayUrl: assertPairingRelay(relayUrl) }
+    : { key: bytes, relayUrl: assertPairingRelay(relayUrl), floors };
 }
 
-const maxOfferBytes = 4 * 1024;
 const maxAskerBytes = 64;
 // The computer answers 202 while it asks its user, holding each ask for a
 // few seconds. Waiting ends with the window the code is shown in, over all

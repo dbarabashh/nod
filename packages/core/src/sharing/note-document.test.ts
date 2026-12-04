@@ -5,6 +5,8 @@ import {
   createNoteDocument,
   loadNoteDocument,
   mergeNoteDocuments,
+  noteHeads,
+  noteIncludes,
   noteTombstone,
   readNoteDocument,
   saveNoteDocument,
@@ -95,5 +97,32 @@ describe('note document', () => {
     const broken = Automerge.from({ schema: 1, id: 'n-1', title: 'x' });
     assert.equal(loadNoteDocument(Automerge.save(broken)), null);
     assert.equal(loadNoteDocument(new Uint8Array([1, 2, 3])), null);
+  });
+
+  it('tells whether one copy holds every change of another', () => {
+    const shared = createNoteDocument(note);
+    const mine = updateNoteDocument(
+      Automerge.clone(shared),
+      note,
+      renameNote(note, 'Mine'),
+    );
+    const theirs = updateNoteDocument(
+      Automerge.clone(shared),
+      note,
+      editNoteSummary(note, 'Theirs.'),
+    );
+    const merged = mergeNoteDocuments(mine, theirs);
+    assert.equal(
+      noteHeads(merged),
+      [noteHeads(mine), noteHeads(theirs)].sort().join(),
+    );
+    assert.equal(noteIncludes(merged, mine), true);
+    assert.equal(noteIncludes(merged, theirs), true);
+    assert.equal(noteIncludes(mine, shared), true);
+    assert.equal(noteIncludes(mine, mine), true);
+    assert.equal(noteIncludes(shared, mine), false);
+    assert.equal(noteIncludes(mine, theirs), false);
+    assert.equal(noteIncludes(theirs, merged), false);
+    assert.equal(noteIncludes(createNoteDocument(note), shared), false);
   });
 });

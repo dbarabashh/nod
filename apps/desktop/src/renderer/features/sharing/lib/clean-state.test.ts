@@ -7,6 +7,7 @@ describe('cleanSharingState', () => {
     const cleaned = cleanSharingState({
       status: 'ready',
       code: 'AAAA-BBBB-CCCC-DDDD-EEEE',
+      restoreWait: 'none',
       peers: [],
       error: 'Road\u202Emap wasn’t handed to the new phrase',
       teams: [
@@ -33,6 +34,11 @@ describe('cleanSharingState', () => {
             },
           ],
           invites: [],
+          protection: {
+            postQuantum: false,
+            relaySupports: null,
+            waitingFor: [],
+          },
           error: 'The list of Road\u2067map can’t be read',
           requests: [
             {

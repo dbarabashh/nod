@@ -167,3 +167,7 @@ export function nameTeamMember(
 ): Promise<void> {
   return window.api.nameTeamMember(vaultId, identity, name);
 }
+
+export function stopRestoreWait(): Promise<boolean> {
+  return window.api.stopRestoreWait();
+}

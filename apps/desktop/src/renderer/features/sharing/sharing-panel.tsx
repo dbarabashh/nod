@@ -7,6 +7,7 @@ import type {
 
 type SharingReady = Extract<SharingState, { status: 'ready' }>;
 import { Button, Field, Textarea } from '../../components/ui/index.ts';
+import { dateFormat } from '../../lib/formats.ts';
 import { useAction } from '../../lib/use-action.ts';
 import { useAsync } from '../../lib/use-async.ts';
 import {
@@ -14,10 +15,13 @@ import {
   getSharingState,
   onSharingChanged,
   showIdentityCard,
+  stopRestoreWait,
   stopSharingPeer,
 } from './api.ts';
 import { TeamCard } from './components/team-card.tsx';
 import { CreateTeam, JoinTeam } from './components/team-forms.tsx';
+import { protectionLine } from './lib/protection.ts';
+import { peerStoppedLine } from './lib/stopped.ts';
 import './sharing.css';
 
 function AddPerson() {
@@ -82,8 +86,35 @@ function People({ peers }: { peers: SharingPeer[] }) {
         <ul className="sharing__people">
           {active.map((peer) => (
             <li key={peer.identity} className="sharing__person">
-              <span className="sharing__person-code" data-selectable>
-                {peer.code}
+              <span className="sharing__person-who">
+                <span className="sharing__person-code" data-selectable>
+                  {peer.code}
+                </span>
+                {peer.peerStoppedAt === null ? (
+                  <>
+                    <span className="sharing__note">
+                      {protectionLine(peer.protection, (identity) =>
+                        identity === peer.identity
+                          ? peer.code
+                          : 'your other devices',
+                      )}
+                    </span>
+                    {peer.warning && (
+                      <span className="sharing__note">{peer.warning}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="sharing__note">
+                    {peerStoppedLine(peer.peerStoppedAt, (at) =>
+                      dateFormat.format(new Date(at)),
+                    )}
+                  </span>
+                )}
+                {peer.error && (
+                  <span className="sharing__note" role="alert">
+                    {peer.error}
+                  </span>
+                )}
               </span>
               <Button
                 variant="ghost"
@@ -91,7 +122,7 @@ function People({ peers }: { peers: SharingPeer[] }) {
                 disabled={busy}
                 onClick={() => run(() => stopSharingPeer(peer.identity))}
               >
-                Stop sharing…
+                {peer.peerStoppedAt === null ? 'Stop sharing…' : 'Remove…'}
               </Button>
             </li>
           ))}
@@ -121,6 +152,42 @@ function Teams({ teams, me }: { teams: TeamInfo[]; me: string }) {
             <TeamCard key={team.vaultId} team={team} me={me} />
           ))}
         </div>
+      )}
+    </section>
+  );
+}
+
+// A device restored from the phrase that sees none of the person's other
+// devices, though their teams list them, changes no team until the person
+// says they lost the others (0005).
+function LostDevices() {
+  const { busy, error, run } = useAction();
+
+  return (
+    <section className="sharing__box" aria-label="Your other devices">
+      <h3 className="sharing__box-title">Your other devices</h3>
+      <p className="sharing__note">
+        None of your other devices can be seen, though your teams list you, so
+        this device changes no team yet. If one is only switched off, open Nod
+        on it. If you lost them, this device can trust the team lists the relay
+        serves.
+      </p>
+      <div className="sharing__actions">
+        <Button
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await stopRestoreWait();
+            })
+          }
+        >
+          I lost my other devices…
+        </Button>
+      </div>
+      {error && (
+        <p className="sharing__note" role="alert">
+          {error}
+        </p>
       )}
     </section>
   );
@@ -216,6 +283,7 @@ export function TeamsPanel() {
             sharing={sharing}
             about="An owner or admin can add you to their team by your identity card, or send you an invite link. A team’s notes travel encrypted through its relay."
           />
+          {sharing.restoreWait === 'confirm' && <LostDevices />}
           <Teams teams={sharing.teams} me={sharing.code} />
           <CreateTeam />
           <JoinTeam />
