@@ -1,4 +1,7 @@
-import { macFeedFile } from '../../src/main/updates/feed.ts';
+import {
+  isRenamedRepositoryUrl,
+  macFeedFile,
+} from '../../src/main/updates/feed.ts';
 import type { ReleaseFile } from '../../src/main/updates/manifest.ts';
 
 export const macArchs = ['arm64', 'x64'];
@@ -39,6 +42,20 @@ export function compareAssets(
     missing: expected.filter((name) => !files.includes(name)),
     unexpected: files.filter((name) => !expected.includes(name)),
   };
+}
+
+// macOS copies built before a rename accept only a feed that names the ZIP
+// under their own address (release-desktop skill, "Renaming the repository").
+export function macFeedBase(base: string, earlier: string | undefined): string {
+  if (earlier === undefined || earlier === '' || earlier === base) {
+    return base;
+  }
+  if (!isRenamedRepositoryUrl(base, earlier)) {
+    throw new Error(
+      `NOD_MAC_FEED_URL must be ${base} under the repository's earlier name.`,
+    );
+  }
+  return earlier;
 }
 
 type FeedOptions = {

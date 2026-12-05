@@ -18,6 +18,7 @@ import { isPrerelease, isVersion } from '../../src/main/updates/version.ts';
 import { releaseNotes } from './changelog.ts';
 import {
   checksums,
+  macFeedBase,
   macFeeds,
   compareAssets,
   releaseAssets,
@@ -135,7 +136,7 @@ async function assemble({ tag, dir, url, notesFile }: Assets) {
     );
   }
   const feeds = macFeeds({
-    base,
+    base: macFeedBase(base, process.env.NOD_MAC_FEED_URL),
     tag,
     productName,
     version,

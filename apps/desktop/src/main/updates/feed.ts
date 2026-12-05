@@ -9,6 +9,23 @@ export function macFeedFile(arch: string): string {
   return `RELEASES-darwin-${arch}.json`;
 }
 
+const githubReleaseUrl =
+  /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)(\/releases(?:\/.*)?)$/;
+
+// GitHub redirects a renamed repository's old name, so a release URL may name
+// either: the same owner and path, with only the repository's name changed.
+export function isRenamedRepositoryUrl(expected: string, actual: string) {
+  const want = githubReleaseUrl.exec(expected);
+  const got = githubReleaseUrl.exec(actual);
+  return (
+    want !== null &&
+    got !== null &&
+    got[1] === want[1] &&
+    got[3] === want[3] &&
+    !/^\.+$/.test(got[2] ?? '')
+  );
+}
+
 export function releaseTag(version: string): string {
   return `${releaseTagPrefix}${version}`;
 }

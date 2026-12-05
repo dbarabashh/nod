@@ -176,6 +176,32 @@ The workflow refuses a tag that isn't annotated, isn't signed with a key
 GitHub can verify (add your signing key to your GitHub account), or points at
 a commit that isn't on `main`.
 
+## Renaming the repository
+
+GitHub redirects a renamed repository's old name, so every copy keeps finding
+releases, and Windows copies keep updating. macOS copies up to 0.4.0 accept a
+feed only if its ZIP URL is exactly `<the address they were built
+with>/download/<tag>/<zip>`; later copies also accept the same URL with only
+the repository's name changed. After a rename:
+
+1. Release a version that accepts both names, and wait until most macOS
+   copies on the new name run it (watch the downloads of its
+   `Nod-darwin-*.zip`).
+2. Set the variable `NOD_MAC_FEED_URL` to
+   `https://github.com/<owner>/<old name>/releases` and release. `assemble.ts`
+   refuses any other owner or shape, and the workflow warns while it is set.
+   Copies built with the old name update from this release and its test
+   release.
+3. While it is set, macOS copies on the new name that don't accept both names
+   show "The update couldn’t be downloaded." at every check and stay on their
+   version. Copies on the old name update only while the variable is set and
+   they are open, since they see only the newest release. Keep it as long as
+   the older copies need, then delete it; the next release reaches the rest.
+
+A variable of the same name on the `signing` environment overrides the
+repository's. Never create a repository under the old name: it ends the
+redirect for every copy built with it.
+
 ## Changing the flow
 
 - The version lives in `apps/desktop/package.json` only. The workflow refuses a

@@ -555,9 +555,13 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           RELEASES_URL: https://github.com/${{ github.repository }}/releases
+          NOD_MAC_FEED_URL: ${{ vars.NOD_MAC_FEED_URL }}
           NOD_UPDATE_PUBLIC_KEY: ${{ vars.NOD_UPDATE_PUBLIC_KEY }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
+          if [ -n "$NOD_MAC_FEED_URL" ]; then
+            echo "::warning::macOS feeds name the ZIPs under $NOD_MAC_FEED_URL, which copies of 0.3.0 and 0.4.0 refuse. Delete NOD_MAC_FEED_URL once the older copies have updated."
+          fi
           mkdir assembled
           cp -R installers assembled/release
           cp -R installers assembled/test-release

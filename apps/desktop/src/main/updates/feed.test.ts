@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import {
+  isRenamedRepositoryUrl,
   pickTestRelease,
   releasesApi,
   updateBase,
@@ -93,6 +94,46 @@ describe('pickTestRelease', () => {
         release('desktop-vx'),
       ]),
       null,
+    );
+  });
+});
+
+describe('isRenamedRepositoryUrl', () => {
+  const expected =
+    'https://github.com/owner/repo/releases/download/desktop-v1.3.0/a.zip';
+
+  it('accepts the same release under another repository name', () => {
+    assert.equal(
+      isRenamedRepositoryUrl(
+        expected,
+        'https://github.com/owner/old-repo/releases/download/desktop-v1.3.0/a.zip',
+      ),
+      true,
+    );
+  });
+
+  it('refuses another owner, path or host', () => {
+    for (const url of [
+      'https://github.com/other/repo/releases/download/desktop-v1.3.0/a.zip',
+      'https://github.com/owner/repo/releases/download/desktop-v1.2.0/a.zip',
+      'https://github.com/owner/repo/releases/download/desktop-v1.3.0/b.zip',
+      'https://github.com/owner/repo/raw/main/download/desktop-v1.3.0/a.zip',
+      'https://github.com/owner/../releases/download/desktop-v1.3.0/a.zip',
+      'https://github.com/owner/old%2drepo/releases/download/desktop-v1.3.0/a.zip',
+      'https://github.com.evil/owner/repo/releases/download/desktop-v1.3.0/a.zip',
+      'http://github.com/owner/repo/releases/download/desktop-v1.3.0/a.zip',
+    ]) {
+      assert.equal(isRenamedRepositoryUrl(expected, url), false, url);
+    }
+  });
+
+  it('accepts nothing when the expected URL isn’t a GitHub release', () => {
+    assert.equal(
+      isRenamedRepositoryUrl(
+        'https://updates.example.com/download/desktop-v1.3.0/a.zip',
+        'https://updates.example.com/download/desktop-v1.3.0/a.zip',
+      ),
+      false,
     );
   });
 });
