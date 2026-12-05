@@ -1,7 +1,10 @@
 import { IpcChannel, IpcEvent } from '../../shared/ipc.ts';
 import { broadcast, handleFromApp } from '../security/sender.ts';
 import type { SharingController } from '../sharing/controller.ts';
-import type { createSharingHandlers } from '../sharing/handlers.ts';
+import {
+  sharingStateOf,
+  type createSharingHandlers,
+} from '../sharing/handlers.ts';
 
 export function registerSharingIpc(
   appUrl: string,
@@ -38,8 +41,9 @@ export function registerSharingIpc(
   handleFromApp(appUrl, IpcChannel.addKnownTeam, handlers.addKnownTeam);
   handleFromApp(appUrl, IpcChannel.renameTeam, handlers.renameTeam);
   handleFromApp(appUrl, IpcChannel.nameTeamMember, handlers.nameTeamMember);
+  handleFromApp(appUrl, IpcChannel.stopRestoreWait, handlers.stopRestoreWait);
 }
 
 export function broadcastSharing(controller: SharingController): void {
-  broadcast(IpcEvent.onSharingChanged, controller.snapshot());
+  broadcast(IpcEvent.onSharingChanged, sharingStateOf(controller));
 }

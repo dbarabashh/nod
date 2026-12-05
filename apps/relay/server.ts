@@ -17,6 +17,12 @@ import path from 'node:path';
 import {
   authorizeTeamWrite,
   bodyLimitFor,
+  featuresBody,
+  featuresPath,
+  listLastHeader,
+  listMoreHeader,
+  listPage,
+  readerFolderRefusal,
   canManage,
   claimedIdentity,
   checkAppend,
@@ -97,9 +103,9 @@ export const defaultServerLimits: ServerLimits = {
   files: 10_000,
   vaultBytes: 1024 * 1024 * 1024,
   newVaultsPerHour: 60,
-  listBytes: 8 * 1024 * 1024,
-  listReserveBytes: 1024 * 1024,
-  listOwnerReserveBytes: 512 * 1024,
+  listBytes: 32 * 1024 * 1024,
+  listReserveBytes: 2 * 1024 * 1024,
+  listOwnerReserveBytes: 1024 * 1024,
   liveNonces: 1200,
   repairNonces: 32,
   ownerRepairNonces: 16,
@@ -119,6 +125,7 @@ type Reply = {
   body?: Uint8Array | string;
   type?: string;
   etag?: string;
+  headers?: Record<string, string>;
   retryAfter?: number;
   refusal?: string;
 };
@@ -630,7 +637,25 @@ export function createRelay(
     return { status: 204 };
   }
 
-  function listRecords(team: Team, known: string | undefined): Reply {
+  function listRecords(
+    team: Team,
+    known: string | undefined,
+    after: string | null,
+  ): Reply {
+    if (after !== null) {
+      const page = listPage(team.records, after);
+      return page
+        ? {
+            status: 200,
+            body: page.body,
+            type: 'application/json',
+            headers: {
+              [listLastHeader]: page.last,
+              [listMoreHeader]: page.more ? '1' : '0',
+            },
+          }
+        : { status: 404 };
+    }
     if (known !== undefined && known === team.version) {
       return { status: 304, etag: team.version };
     }
@@ -706,7 +731,12 @@ export function createRelay(
       return refused(allowed);
     }
     const device = teamFileDeviceOf(relative);
-    const bound = await boundIdentity(vault, await readMeta(vault), device);
+    const meta = await readMeta(vault);
+    const crowded = readerFolderRefusal(team.state, me, meta.bindings, device);
+    if (crowded) {
+      return refused(crowded);
+    }
+    const bound = await boundIdentity(vault, meta, device);
     if (bound !== null && bound !== me) {
       return refuse(403, 'another identity’s device folder');
     }
@@ -782,7 +812,11 @@ export function createRelay(
       const known = request.headers['if-none-match'];
       return role === null
         ? refuse(403, 'not a member')
-        : listRecords(team, typeof known === 'string' ? known : undefined);
+        : listRecords(
+            team,
+            typeof known === 'string' ? known : undefined,
+            url.searchParams.get('after'),
+          );
     }
     if (kind === 'invites') {
       if (method !== 'PUT' || !body) {
@@ -855,7 +889,7 @@ export function createRelay(
             // Neither a delete nor the register call carries a body.
             method === 'DELETE' || kind === undefined
               ? 0
-              : bodyLimitFor(kind, limits.fileBytes),
+              : bodyLimitFor(kind, limits.fileBytes, rest ?? ''),
           );
     if (method !== 'GET' && body === null) {
       return { status: 413 };
@@ -966,6 +1000,9 @@ export function createRelay(
 
   async function handle(request: IncomingMessage): Promise<Reply> {
     const url = new URL(request.url ?? '/', 'http://relay');
+    if (url.pathname === featuresPath && request.method === 'GET') {
+      return { status: 200, body: featuresBody(), type: 'application/json' };
+    }
     if (
       url.pathname === sourcePath &&
       (request.method === 'GET' || request.method === 'HEAD')
@@ -998,6 +1035,7 @@ export function createRelay(
           'cache-control': 'no-store',
           ...(reply.type ? { 'content-type': reply.type } : {}),
           ...(reply.etag ? { etag: reply.etag } : {}),
+          ...reply.headers,
           ...(reply.retryAfter
             ? { 'retry-after': String(reply.retryAfter) }
             : {}),

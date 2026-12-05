@@ -84,6 +84,11 @@ export function sharesContext(vaultId: string, deviceId: string): string {
   return `nod:shares:${vaultId}:${deviceId}`;
 }
 
+// What a device reads (0005), in a person's own vault or a shared one.
+export function featuresPath(deviceId: string): string {
+  return `devices/${deviceId}/features.bin`;
+}
+
 // A team's member names, written by its owners and admins beside their notes
 // and sealed like one.
 export function membersPath(deviceId: string): string {

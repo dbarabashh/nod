@@ -11,7 +11,7 @@ function refusing(status: number): Transport & { removed: string[] } {
     ...memory,
     removed,
     remove: async (path) => {
-      if (path.endsWith('shares.bin')) {
+      if (path.endsWith('shares.bin') || path.endsWith('features.bin')) {
         throw new RequestRefused(`The relay answered ${status}`, status);
       }
       removed.push(path);
@@ -20,19 +20,22 @@ function refusing(status: number): Transport & { removed: string[] } {
 }
 
 describe('leaving a vault', () => {
-  it('removes the meetings this device still holds and its shares list', async () => {
+  it('removes the meetings this device still holds, its shares list and its features file', async () => {
     const memory = createMemoryTransport();
     for (const path of [
       'devices/d1/meetings/m-1.bin',
       'devices/d1/meetings/m-2.bin',
       'devices/d1/shares.bin',
+      'devices/d1/features.bin',
       'devices/d2/meetings/m-3.bin',
+      'devices/d2/features.bin',
     ]) {
       await memory.write(path, new Uint8Array([1]));
     }
     await removePublishedFiles(memory, 'd1', ['m-1']);
     assert.deepEqual(memory.paths().sort(), [
       'devices/d1/meetings/m-2.bin',
+      'devices/d2/features.bin',
       'devices/d2/meetings/m-3.bin',
     ]);
   });
@@ -44,6 +47,16 @@ describe('leaving a vault', () => {
     await assert.rejects(
       removePublishedFiles(refusing(403), 'd1', []),
       /answered 403/,
+    );
+  });
+
+  it('puts the farewell it is given where its features file was', async () => {
+    const memory = createMemoryTransport();
+    await memory.write('devices/d1/features.bin', new Uint8Array([1]));
+    await removePublishedFiles(memory, 'd1', [], new Uint8Array([7, 7]));
+    assert.deepEqual(
+      await memory.read('devices/d1/features.bin', 16),
+      new Uint8Array([7, 7]),
     );
   });
 });

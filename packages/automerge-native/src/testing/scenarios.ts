@@ -3,6 +3,26 @@ import * as Automerge from '@automerge/automerge';
 const alice = 'aa'.repeat(16);
 const bob = 'bb'.repeat(16);
 
+// The shares document's two committed changes, copied from
+// packages/core/src/sharing/shares-changes.ts: core applies them to an empty
+// document on every device, so both backends must take them the same way.
+const sharesFirstChange =
+  '856f4a8337571a9e014400107a377c803ec5b9f93a6c281eb3c765ad0101000000061514340142045604570170027d06736368656d61057065657273057465616d73037f0102007f140200010300';
+const sharesFirstChangeHash =
+  '37571a9e9664c91328351c7b71f51ae3f811b5bebeab9b98d7240a18d8d1012c';
+const sharesSetsChange =
+  '856f4a836a56f857017a0137571a9e9664c91328351c7b71f51ae3f811b5bebeab9b98d7240a18d8d1012c10d511aa9f692b4c140704bbf54bb95ea0010400000005153134014202560270027b07646576696365730d636c6f73656444657669636573056d6f76656408706565724b656d730a7465616d466c6f6f727305050005000500';
+const sharesSetsChangeHash =
+  '6a56f857b851449c2156d165f2beac58b16bc89a3a086fcc161dbac295036b30';
+
+function fromHex(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
 export type Outcome = {
   bytes: number[];
   heads: string[];
@@ -285,6 +305,72 @@ export const scenarios: Record<string, () => Outcome> = {
       missing = Automerge.getMissingDeps(d, []);
     });
     return outcome(doc, missing);
+  },
+  // Applying a change mutates the handle it is given, so each document that is
+  // read afterwards gets its own clone, as core does.
+  'changes encoded elsewhere applied to an empty document': () => {
+    const [first] = Automerge.applyChanges(Automerge.init(), [
+      fromHex(sharesFirstChange),
+    ]);
+    const firstHeads = Automerge.getHeads(first);
+    const [both] = Automerge.applyChanges(
+      Automerge.clone(first, { actor: Automerge.getActorId(first) }),
+      [fromHex(sharesSetsChange)],
+    );
+    return outcome(both, {
+      firstHeads,
+      firstJson: Automerge.toJS(first),
+      missingWhenApplied: Automerge.getMissingDeps(both, [
+        sharesSetsChangeHash,
+      ]),
+      missingWhenDependency: Automerge.getMissingDeps(both, [
+        sharesFirstChangeHash,
+      ]),
+      missingWhenAbsent: Automerge.getMissingDeps(first, [
+        sharesSetsChangeHash,
+      ]),
+    });
+  },
+  'a change whose dependency is missing waits in a queue': () => {
+    const [queued] = Automerge.applyChanges(Automerge.init(), [
+      fromHex(sharesSetsChange),
+    ]);
+    const before = Automerge.from({ x: 1 }, { actor: alice });
+    const beforeHeads = Automerge.getHeads(before);
+    const [unrelated] = Automerge.applyChanges(before, [
+      fromHex(sharesSetsChange),
+    ]);
+    const waiting = {
+      missing: Automerge.getMissingDeps(queued, []),
+      missingAtItsHash: Automerge.getMissingDeps(queued, [
+        sharesSetsChangeHash,
+      ]),
+      unrelatedHeadsKept:
+        JSON.stringify(Automerge.getHeads(unrelated)) ===
+        JSON.stringify(beforeHeads),
+      unrelatedJson: Automerge.toJS(unrelated),
+      unrelatedMissing: Automerge.getMissingDeps(unrelated, [
+        sharesSetsChangeHash,
+      ]),
+    };
+    const queuedBytes = [...Automerge.save(queued)];
+    const queuedHeads = Automerge.getHeads(queued);
+    const queuedJson = Automerge.toJS(queued);
+    const [completed] = Automerge.applyChanges(
+      Automerge.clone(queued, { actor: Automerge.getActorId(queued) }),
+      [fromHex(sharesFirstChange)],
+    );
+    return {
+      bytes: queuedBytes,
+      heads: queuedHeads,
+      json: queuedJson,
+      extra: {
+        ...waiting,
+        completedHeads: Automerge.getHeads(completed),
+        completedJson: Automerge.toJS(completed),
+        completedMissing: Automerge.getMissingDeps(completed, []),
+      },
+    };
   },
   // A text edit saved from an editor that opened an older version: core
   // applies it where the editor saw the text, and Automerge merges it with

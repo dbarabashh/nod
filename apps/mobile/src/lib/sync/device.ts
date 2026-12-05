@@ -48,6 +48,7 @@ import {
   singleFileOf,
   type SharedPlace,
   type SharesFile,
+  type SingleFile,
   type TeamFiles,
   type TeamRelays,
 } from '@nod/core/sharing';
@@ -221,6 +222,12 @@ export function secureVaults(): VaultStorage {
 
 export function sharesFileFor(vaultId: string): SharesFile {
   return singleFileOf(filesIn(sharesDirectory(vaultId)), 'shares');
+}
+
+// What sharing keeps only on this phone, beside the shares list and like it
+// out of backups: what a restored device waits for (0005).
+export function localSharingFileFor(vaultId: string): SingleFile {
+  return singleFileOf(filesIn(sharesDirectory(vaultId)), 'local');
 }
 
 export function teamFilesFor(vaultId: string): TeamFiles {

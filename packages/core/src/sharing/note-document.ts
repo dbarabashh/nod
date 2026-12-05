@@ -150,6 +150,16 @@ export function mergeNoteDocuments(
   return mergeChanges(local, remote);
 }
 
+// Whether one copy holds every change of another, so the other can go.
+export function noteIncludes(
+  document: NoteDocument,
+  other: NoteDocument,
+): boolean {
+  return (
+    Automerge.getMissingDeps(document, Automerge.getHeads(other)).length === 0
+  );
+}
+
 export function saveNoteDocument(document: NoteDocument): Uint8Array {
   return Automerge.save(document);
 }

@@ -55,16 +55,23 @@ function teamTarget(team: TeamInfo): ShareTarget {
 export function shareTargetsOf(
   sharing: Extract<SharingState, { status: 'ready' }>,
 ): Pick<ShareTargets, 'targets' | 'known'> {
-  const people: ShareTarget[] = sharing.peers
-    .filter((peer) => peer.stoppedAt === null)
-    .map((peer) => ({
-      target: peer.identity,
-      kind: 'person',
-      name: peer.code,
-      label: peer.code,
-    }));
+  const active = sharing.peers.filter((peer) => peer.stoppedAt === null);
+  const person = (peer: (typeof active)[number]): ShareTarget => ({
+    target: peer.identity,
+    kind: 'person',
+    name: peer.code,
+    label: peer.code,
+  });
+  const people = active.map(person);
+  // Someone who stopped sharing with this person takes nothing new.
+  const reachable = active
+    .filter((peer) => peer.peerStoppedAt === null)
+    .map(person);
   return {
-    targets: [...people, ...sharing.teams.filter(canWriteIn).map(teamTarget)],
+    targets: [
+      ...reachable,
+      ...sharing.teams.filter(canWriteIn).map(teamTarget),
+    ],
     known: [
       ...people,
       ...sharing.teams.filter((team) => !team.pending).map(teamTarget),

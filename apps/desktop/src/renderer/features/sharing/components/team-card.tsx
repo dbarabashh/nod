@@ -20,6 +20,7 @@ import {
 } from '../../../components/ui/index.ts';
 import { isManager } from '../../../lib/share-targets.ts';
 import { useAction } from '../../../lib/use-action.ts';
+import { protectionLine } from '../lib/protection.ts';
 import {
   addTeamMember,
   answerTeamRequest,
@@ -536,6 +537,19 @@ function TeamActions({ team }: { team: TeamInfo }) {
   );
 }
 
+function teamProtection(team: TeamInfo, me: string): string {
+  const labels = new Map(
+    team.members.map((member) => [
+      member.identity,
+      member.code === me ? 'your other devices' : (member.name ?? member.code),
+    ]),
+  );
+  return protectionLine(
+    team.protection,
+    (identity) => labels.get(identity) ?? 'a former member',
+  );
+}
+
 export function TeamCard({ team, me }: { team: TeamInfo; me: string }) {
   const manager = isManager(team);
   return (
@@ -551,6 +565,9 @@ export function TeamCard({ team, me }: { team: TeamInfo; me: string }) {
         )}
       </header>
       {team.error && <Note alert>{team.error}</Note>}
+      {team.role !== null && !team.pending && (
+        <Note>{teamProtection(team, me)}</Note>
+      )}
       {team.pending && (
         <Note>
           Your request to join waits for an owner or admin. You see the team

@@ -29,6 +29,7 @@ import {
   HeadMoved,
   NotAMember,
   openInviteFile,
+  parseAccessRecord,
   replayAccessList,
   sealInviteFile,
   teamVaultIdOf,
@@ -199,6 +200,55 @@ describe('relay server team vaults', () => {
     assert.equal((await fetch(`${url}source`)).status, 404);
   });
 
+  it('says what it accepts, and serves a list in pages after a record', async () => {
+    const { vaultId, root, at, key, state } = await startTeam();
+    const features = await fetch(`${url}v1/features`);
+    assert.equal(features.status, 200);
+    assert.deepEqual(await features.json(), {
+      features: ['card:v2', 'wrap:v2', 'one-to-one:v2', 'list-pages'],
+    });
+    const added = accountsAddRecord(
+      owner,
+      await state(),
+      key,
+      [{ card: identityCard(writer), role: 'writer' }],
+      clock,
+    );
+    await at.list.append(added);
+
+    const page = await signed(
+      owner,
+      vaultId,
+      'GET',
+      `/acl?after=${root.record.id}`,
+    );
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('nod-list-last'), added.id);
+    assert.equal(page.headers.get('nod-list-more'), '0');
+    const body: unknown = await page.json();
+    assert.ok(Array.isArray(body));
+    assert.deepEqual(
+      body.map((record: unknown) => parseAccessRecord(record)?.id),
+      [added.id],
+    );
+    const fromStart = await signed(owner, vaultId, 'GET', '/acl?after=');
+    assert.equal(fromStart.headers.get('nod-list-last'), added.id);
+    assert.equal(
+      (await signed(owner, vaultId, 'GET', `/acl?after=${'ab'.repeat(32)}`))
+        .status,
+      404,
+    );
+    assert.equal(
+      (await signed(stranger, vaultId, 'GET', `/acl?after=${root.record.id}`))
+        .status,
+      403,
+    );
+    const whole = await signed(owner, vaultId, 'GET', '/acl');
+    assert.equal(whole.headers.get('nod-list-last'), null);
+    const all: unknown = await whole.json();
+    assert.equal(Array.isArray(all) ? all.length : -1, 2);
+  });
+
   it('registers a team by its root record and keeps its list on disk', async () => {
     const { vaultId, root, at, key, state } = await startTeam();
     assert.deepEqual(await at.list.read(), [root.record]);
@@ -367,6 +417,52 @@ describe('relay server team vaults', () => {
     );
     assert.equal(await asker.status(request.id), 'accepted');
     assert.equal((await asker.list.read()).length, 4);
+  });
+
+  it('lets a reader publish what their devices read, from a few folders only', async () => {
+    const { vaultId, at, key, state } = await startTeam();
+    await at.list.append(
+      accountsAddRecord(
+        owner,
+        await state(),
+        key,
+        [{ card: identityCard(reader), role: 'reader' }],
+        clock,
+      ),
+    );
+    const files = place(reader, vaultId).transport;
+    for (const n of [1, 2, 3, 4]) {
+      assert.notEqual(
+        await files.write(
+          `devices/${String(n).repeat(64)}/features.bin`,
+          sealedNote(key, reader),
+        ),
+        null,
+      );
+    }
+    await refused(
+      files.write(
+        `devices/${'5'.repeat(64)}/features.bin`,
+        sealedNote(key, reader),
+      ),
+      403,
+      'a reader writes from a few devices only',
+    );
+    await refused(
+      files.write(
+        `devices/${'1'.repeat(64)}/notes/n1.bin`,
+        sealedNote(key, reader),
+      ),
+      403,
+      'readers don’t write',
+    );
+    assert.notEqual(
+      await files.write(
+        `devices/${'1'.repeat(64)}/features.bin`,
+        sealedNote(key, reader, 'again'),
+      ),
+      null,
+    );
   });
 
   it('lets writers publish signed files under the current key into their own folder, and delete by its rules', async () => {

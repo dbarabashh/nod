@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import type { SharedNoteDetail } from '@nod/core/sharing';
+import type { SharedNoteDetail, SharingSnapshot } from '@nod/core/sharing';
 import {
   Button,
   EmptyState,
@@ -18,6 +18,7 @@ import {
   useSync,
 } from '../../lib/sync/sync.ts';
 import { space, themed, useScheme } from '../../theme/index.ts';
+import { peerProtection, teamProtection } from './lib/protection.ts';
 import { isReaderIn, shareOrigin } from './lib/share-origin.ts';
 
 const sheets = themed((colors) => ({
@@ -26,6 +27,35 @@ const sheets = themed((colors) => ({
   content: { gap: space[6], padding: space[4] },
   section: { gap: space[2] },
 }));
+
+type HomeStatus = {
+  protection: string | null;
+  warning: string | null;
+  error: string | null;
+};
+
+const noStatus: HomeStatus = { protection: null, warning: null, error: null };
+
+function statusOfHome(
+  sharing: SharingSnapshot | null,
+  target: string,
+): HomeStatus {
+  if (sharing?.status !== 'ready') {
+    return noStatus;
+  }
+  const peer = sharing.peers.find((entry) => entry.identity === target);
+  if (peer) {
+    return {
+      protection: peerProtection(peer),
+      warning: peer.warning,
+      error: peer.error,
+    };
+  }
+  const team = sharing.teams.find((entry) => entry.vaultId === target);
+  return team
+    ? { ...noStatus, protection: teamProtection(team, sharing.code) }
+    : noStatus;
+}
 
 // One shared note: everyone it is shared with can edit the summary, and
 // their edits merge; a team's readers only read. The text is saved when
@@ -50,6 +80,7 @@ export function SharedNoteView({ target, id }: { target: string; id: string }) {
       : undefined;
   const readOnly =
     sharing?.status === 'ready' && isReaderIn(sharing.teams, target);
+  const home = statusOfHome(sharing, target);
 
   useEffect(() => {
     let active = true;
@@ -135,6 +166,21 @@ export function SharedNoteView({ target, id }: { target: string; id: string }) {
           <Text tone="muted">
             {`${shareOrigin(listed)} · ${longDateTimeFormat.format(listed.sharedAt)}`}
           </Text>
+          {home.protection !== null && (
+            <Text variant="sm" tone="muted">
+              {home.protection}
+            </Text>
+          )}
+          {home.warning !== null && (
+            <Text variant="sm" tone="muted">
+              {home.warning}
+            </Text>
+          )}
+          {home.error !== null && (
+            <Text variant="sm" tone="danger" accessibilityLiveRegion="polite">
+              {home.error}
+            </Text>
+          )}
         </View>
         <Field
           label="Summary"

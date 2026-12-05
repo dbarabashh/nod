@@ -13,6 +13,7 @@ import {
 import { dateTimeFormat } from '../../lib/formats.ts';
 import { syncNow, useSync } from '../../lib/sync/sync.ts';
 import { space, themed, useColors, useScheme } from '../../theme/index.ts';
+import { teamProtection } from './lib/protection.ts';
 import { shareOrigin, teamStanding } from './lib/share-origin.ts';
 
 const sheets = themed((colors) => ({
@@ -80,28 +81,42 @@ export function SharedNotesView() {
               Your teams
             </Text>
             <List>
-              {sharing.teams.map((team) => (
-                <View
-                  key={team.vaultId}
-                  style={styles.team}
-                  accessible
-                  accessibilityLabel={`${team.name}, ${teamStanding(team)}${team.error === null ? '' : `. ${team.error}`}`}
-                >
-                  <View style={styles.teamRow}>
-                    <Text numberOfLines={1} style={styles.teamName}>
-                      {team.name}
-                    </Text>
-                    <Badge variant={standingVariant(team)}>
-                      {teamStanding(team)}
-                    </Badge>
+              {sharing.teams.map((team) => {
+                const protection = teamProtection(team, sharing.code);
+                return (
+                  <View
+                    key={team.vaultId}
+                    style={styles.team}
+                    accessible
+                    accessibilityLabel={[
+                      `${team.name}, ${teamStanding(team)}`,
+                      protection,
+                      team.error,
+                    ]
+                      .filter((part) => part !== null)
+                      .join('. ')}
+                  >
+                    <View style={styles.teamRow}>
+                      <Text numberOfLines={1} style={styles.teamName}>
+                        {team.name}
+                      </Text>
+                      <Badge variant={standingVariant(team)}>
+                        {teamStanding(team)}
+                      </Badge>
+                    </View>
+                    {protection !== null && (
+                      <Text variant="sm" tone="muted">
+                        {protection}
+                      </Text>
+                    )}
+                    {team.error !== null && (
+                      <Text variant="sm" tone="danger">
+                        {team.error}
+                      </Text>
+                    )}
                   </View>
-                  {team.error !== null && (
-                    <Text variant="sm" tone="danger">
-                      {team.error}
-                    </Text>
-                  )}
-                </View>
-              ))}
+                );
+              })}
             </List>
           </View>
         )}

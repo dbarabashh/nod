@@ -44,6 +44,13 @@ export function createSharingController(options: {
         meetingFiles(path.join(options.directory, vaultId)),
         'shares',
       ),
+    // Kept beside the shares list, sealed like it, and never synced: what a
+    // restored device waits for (0005).
+    localStateFor: (vaultId) =>
+      singleFileOf(
+        meetingFiles(path.join(options.directory, vaultId)),
+        'local',
+      ),
     noteFilesFor: (vaultId) =>
       meetingFiles(path.join(options.directory, 'shared', vaultId)),
     teamFilesFor: (vaultId) =>

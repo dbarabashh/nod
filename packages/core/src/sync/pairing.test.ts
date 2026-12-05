@@ -108,6 +108,58 @@ describe('pairing offer', () => {
     assert.equal(offer.relayUrl, 'https://relay.example.com/');
   });
 
+  // 59 teams' floors and a relay address of 35 characters make a sealed
+  // offer of exactly 4,096 bytes, all that builds before release A read.
+  const floors = Array.from({ length: 59 }, (_, index) =>
+    index.toString(16).padStart(2, '0').repeat(32),
+  );
+
+  it('carries team floors while the sealed offer fits in 4 KiB', () => {
+    const sealed = sealPairingOffer(counting, {
+      key,
+      relayUrl: 'https://relay-abcdefghijkl.example/',
+      floors,
+    });
+    assert.equal(sealed.length, 4096);
+    const offer = openPairingOffer(counting, sealed);
+    assert.deepEqual(offer.floors, floors);
+    assert.equal(offer.relayUrl, 'https://relay-abcdefghijkl.example/');
+    assert.deepEqual([...offer.key], [...key]);
+  });
+
+  it('leaves the floors out of an offer one byte over 4 KiB, so older builds still read it', () => {
+    const sealed = sealPairingOffer(counting, {
+      key,
+      relayUrl: 'https://relay-abcdefghijklm.example/',
+      floors,
+    });
+    assert.equal(sealed.length < 4096, true);
+    const offer = openPairingOffer(counting, sealed);
+    assert.equal(offer.floors, undefined);
+    assert.equal(offer.relayUrl, 'https://relay-abcdefghijklm.example/');
+  });
+
+  it('keeps an offer with no floors apart from one whose floors were left out', () => {
+    const none = openPairingOffer(
+      counting,
+      sealPairingOffer(counting, {
+        key,
+        relayUrl: 'https://relay.example.com',
+        floors: [],
+      }),
+    );
+    assert.deepEqual(none.floors, []);
+    const malformed = openPairingOffer(
+      counting,
+      sealPairingOffer(counting, {
+        key,
+        relayUrl: 'https://relay.example.com',
+        floors: ['AB'.repeat(32)],
+      }),
+    );
+    assert.equal(malformed.floors, undefined);
+  });
+
   it('doesn’t open with another secret, or when changed', () => {
     const sealed = sealPairingOffer(counting, {
       key,

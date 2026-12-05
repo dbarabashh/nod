@@ -9,7 +9,7 @@ import {
 import { startMeeting, type MeetingFiles } from '@nod/core/meetings';
 import { memoryFiles, plainCipher } from '@nod/core/meetings/testing';
 import { createSharingSession } from '@nod/core/sharing';
-import type { TeamInfo } from '../../shared/ipc.ts';
+import type { RestoreWait, TeamInfo } from '../../shared/ipc.ts';
 import { createDialogGate, type Question } from '../sync/dialog-gate.ts';
 import type { SharedPlace } from './controller.ts';
 import {
@@ -96,6 +96,7 @@ describe('sharing handlers', () => {
     assert.deepEqual(handlers.getSharingState(), {
       ...controller.snapshot(),
       peers: [],
+      restoreWait: 'none',
     });
 
     await assert.rejects(
@@ -217,13 +218,19 @@ function team(overrides: Partial<TeamInfo> = {}): TeamInfo {
         role: 'writer',
       },
     ],
+    protection: { postQuantum: false, relaySupports: null, waitingFor: [] },
     error: null,
     ...overrides,
   };
 }
 
 // Records what reached the session, so a declined dialog shows as silence.
-function fakeController(teams: TeamInfo[], approval = true) {
+function fakeController(
+  teams: TeamInfo[],
+  approval = true,
+  // Each check of the wait takes the next answer; the last one stays.
+  waits: RestoreWait[] = ['none'],
+) {
   const calls: Array<{ method: string; args: unknown[] }> = [];
   const previews: string[] = [];
   const record =
@@ -289,6 +296,8 @@ function fakeController(teams: TeamInfo[], approval = true) {
     addKnownTeam: record('addKnownTeam', vaultId),
     renameTeam: record('renameTeam', undefined),
     nameTeamMember: record('nameTeamMember', undefined),
+    restoreWait: () => (waits.length > 1 ? waits.shift() : waits[0]) ?? 'none',
+    stopWaiting: record('stopWaiting', undefined),
   };
   return { controller, calls, previews };
 }
@@ -305,12 +314,17 @@ function setUpTeams(
   teams: TeamInfo[] = [team()],
   syncRelay: string | null = 'https://relay.test/',
   approval = true,
+  waits: RestoreWait[] = ['none'],
 ) {
   const asked: Question[] = [];
   const copied: string[] = [];
   let synced = 0;
   let clock = 0;
-  const { controller, calls, previews } = fakeController(teams, approval);
+  const { controller, calls, previews } = fakeController(
+    teams,
+    approval,
+    waits,
+  );
   const handlers = createSharingHandlers({
     controller,
     place: () => relayPlace,
@@ -710,6 +724,38 @@ describe('team handlers', () => {
       ['transferTeam', vaultId, samHex, 'writer'],
     ]);
     assert.equal(agreed.synced(), 3);
+  });
+
+  it('ends a restored device’s wait only when it waits for the person, and only after they say they lost their other devices', async () => {
+    const waiting = setUpTeams([true], [team()], null, true, ['devices']);
+    await assert.rejects(waiting.handlers.stopRestoreWait(), /isn’t waiting/);
+    assert.deepEqual(waiting.calls, []);
+    assert.deepEqual(waiting.asked, []);
+
+    const declined = setUpTeams([false], [team()], null, true, ['confirm']);
+    const state = declined.handlers.getSharingState();
+    assert.equal(state.status === 'ready' && state.restoreWait, 'confirm');
+    assert.equal(await declined.handlers.stopRestoreWait(), false);
+    assert.equal(
+      declined.asked[0]?.message,
+      'Did you lose your other devices?',
+    );
+    assert.deepEqual(declined.calls, []);
+
+    const agreed = setUpTeams([true], [team()], null, true, ['confirm']);
+    assert.equal(await agreed.handlers.stopRestoreWait(), true);
+    assert.deepEqual(sent(agreed.calls), [['stopWaiting']]);
+
+    const answered = setUpTeams([true], [team()], null, true, [
+      'confirm',
+      'devices',
+    ]);
+    await assert.rejects(
+      answered.handlers.stopRestoreWait(),
+      /answered meanwhile/,
+    );
+    assert.equal(answered.asked.length, 1);
+    assert.deepEqual(answered.calls, []);
   });
 
   it('keeps an owner with members from leaving, and lets a lone owner go', async () => {

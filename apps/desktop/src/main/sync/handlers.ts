@@ -360,7 +360,7 @@ export function createSyncHandlers(options: {
       if (
         !(await ask({
           message: `Forget device ${value.slice(0, 8)}?`,
-          detail: `It put ${device.meetings === 1 ? '1 meeting' : `${device.meetings} meetings`} in the vault. They are removed there; your meetings stay on this computer, and this computer puts its own copy of any that only that device had.\n\nForget only a device you no longer use. One still in use writes its copies again only as its meetings change; to shut a lost device out, change the recovery phrase.`,
+          detail: `${device.meetings === 0 ? 'It put no meetings in the vault, only what it said about itself, which is removed there.' : `It put ${device.meetings === 1 ? '1 meeting' : `${device.meetings} meetings`} in the vault. They are removed there; your meetings stay on this computer, and this computer puts its own copy of any that only that device had.`}\n\nForget only a device you no longer use. One still in use writes its copies again only as its meetings change; to shut a lost device out, change the recovery phrase.`,
           confirmLabel: 'Forget device',
           cancelLabel: 'Cancel',
         }))

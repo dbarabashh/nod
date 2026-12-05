@@ -190,6 +190,8 @@ const api: AppApi = {
     clicked(() =>
       ipcRenderer.invoke(IpcChannel.nameTeamMember, vaultId, identity, name),
     ),
+  stopRestoreWait: () =>
+    clicked(() => ipcRenderer.invoke(IpcChannel.stopRestoreWait)),
   onSharingChanged: (callback) =>
     subscribe(IpcEvent.onSharingChanged, callback),
   onDialogChanged: (callback) => subscribe(IpcEvent.onDialogChanged, callback),

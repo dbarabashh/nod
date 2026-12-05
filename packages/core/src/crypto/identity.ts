@@ -8,6 +8,11 @@ import {
   toBase64Url,
   toHex,
 } from './encoding.ts';
+import {
+  isUsableKemPublicKey,
+  kemKeyPairFromSeed,
+  kemPublicKeyLength,
+} from './kem.ts';
 import { publicKeyLength, sign, signatureLength, verify } from './signing.ts';
 import { deriveKey, groupedCode } from './vault-keys.ts';
 
@@ -21,11 +26,14 @@ export type Identity = {
   wrappingKey: Uint8Array;
   wrappingPublicKey: Uint8Array;
   blindingKey: Uint8Array;
+  kemSecretKey: Uint8Array;
+  kemPublicKey: Uint8Array;
 };
 
 export type IdentityCard = {
   publicKey: Uint8Array;
   wrappingPublicKey: Uint8Array;
+  kemPublicKey: Uint8Array | null;
 };
 
 function derive(rootKey: Uint8Array, info: string): Uint8Array {
@@ -35,26 +43,47 @@ function derive(rootKey: Uint8Array, info: string): Uint8Array {
 export function identityOf(rootKey: Uint8Array): Identity {
   const signingKey = derive(rootKey, 'identity-sign');
   const wrappingKey = derive(rootKey, 'identity-wrap');
+  const kem = kemKeyPairFromSeed(derive(rootKey, 'identity-kem'));
   return {
     signingKey,
     publicKey: ed25519.getPublicKey(signingKey),
     wrappingKey,
     wrappingPublicKey: x25519.getPublicKey(wrappingKey),
     blindingKey: derive(rootKey, 'device-blind'),
+    kemSecretKey: kem.secretKey,
+    kemPublicKey: kem.publicKey,
   };
 }
 
 const cardPrefix = 'nod-id:v1:';
+const cardV2Prefix = 'nod-id:v2:';
+const cardV1Length = publicKeyLength * 2 + signatureLength;
+const cardV2Length = cardV1Length + kemPublicKeyLength + signatureLength;
 
-// The card is public and travels over any channel; its signature shows the
-// two public keys were published together by whoever holds the signing key.
-export function identityCard(identity: Identity): string {
+function cardV1Bytes(identity: Identity): Uint8Array {
   const signature = sign(identity.signingKey, 'nod:sig:card:v1', [
     identity.publicKey,
     identity.wrappingPublicKey,
   ]);
-  return `${cardPrefix}${toBase64Url(
-    concatBytes(identity.publicKey, identity.wrappingPublicKey, signature),
+  return concatBytes(identity.publicKey, identity.wrappingPublicKey, signature);
+}
+
+// The card is public and travels over any channel; its signature shows the
+// two public keys were published together by whoever holds the signing key.
+export function identityCard(identity: Identity): string {
+  return `${cardPrefix}${toBase64Url(cardV1Bytes(identity))}`;
+}
+
+// Version 2 starts with the whole version 1 card, so a device that learns a
+// person from it can still hand older builds a card they read.
+export function identityCardV2(identity: Identity): string {
+  const v1 = cardV1Bytes(identity);
+  const signature = sign(identity.signingKey, 'nod:sig:card:v2', [
+    v1,
+    identity.kemPublicKey,
+  ]);
+  return `${cardV2Prefix}${toBase64Url(
+    concatBytes(v1, identity.kemPublicKey, signature),
   )}`;
 }
 
@@ -73,21 +102,17 @@ function isUsableWrappingKey(publicKey: Uint8Array): boolean {
   }
 }
 
-export function parseIdentityCard(text: string): IdentityCard | null {
-  if (!text.startsWith(cardPrefix)) {
-    return null;
-  }
-  const body = text.slice(cardPrefix.length);
-  let bytes: Uint8Array;
+function canonicalBytes(text: string): Uint8Array | null {
   try {
-    bytes = fromBase64Url(body);
+    const bytes = fromBase64Url(text);
+    return toBase64Url(bytes) === text ? bytes : null;
   } catch {
     return null;
   }
-  if (
-    bytes.length !== publicKeyLength * 2 + signatureLength ||
-    toBase64Url(bytes) !== body
-  ) {
+}
+
+function parseCardV1(bytes: Uint8Array): IdentityCard | null {
+  if (bytes.length !== cardV1Length) {
     return null;
   }
   const publicKey = bytes.subarray(0, publicKeyLength);
@@ -101,7 +126,51 @@ export function parseIdentityCard(text: string): IdentityCard | null {
       publicKey,
       wrappingPublicKey,
     ])
-    ? { publicKey, wrappingPublicKey }
+    ? { publicKey, wrappingPublicKey, kemPublicKey: null }
+    : null;
+}
+
+function parseCardV2(bytes: Uint8Array): IdentityCard | null {
+  if (bytes.length !== cardV2Length) {
+    return null;
+  }
+  const v1 = bytes.subarray(0, cardV1Length);
+  const kemPublicKey = bytes.subarray(
+    cardV1Length,
+    cardV1Length + kemPublicKeyLength,
+  );
+  const signature = bytes.subarray(cardV1Length + kemPublicKeyLength);
+  const card = parseCardV1(v1);
+  return card &&
+    isUsableKemPublicKey(kemPublicKey) &&
+    verify(card.publicKey, signature, 'nod:sig:card:v2', [v1, kemPublicKey])
+    ? { ...card, kemPublicKey }
+    : null;
+}
+
+export function parseIdentityCard(text: string): IdentityCard | null {
+  if (text.startsWith(cardPrefix)) {
+    const bytes = canonicalBytes(text.slice(cardPrefix.length));
+    return bytes ? parseCardV1(bytes) : null;
+  }
+  if (text.startsWith(cardV2Prefix)) {
+    const bytes = canonicalBytes(text.slice(cardV2Prefix.length));
+    return bytes ? parseCardV2(bytes) : null;
+  }
+  return null;
+}
+
+// The version 1 card a version 2 card carries, for places older builds read.
+export function cardV1Of(text: string): string | null {
+  if (!parseIdentityCard(text)) {
+    return null;
+  }
+  if (text.startsWith(cardPrefix)) {
+    return text;
+  }
+  const bytes = canonicalBytes(text.slice(cardV2Prefix.length));
+  return bytes
+    ? `${cardPrefix}${toBase64Url(bytes.subarray(0, cardV1Length))}`
     : null;
 }
 
@@ -150,13 +219,18 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
-// Two people derive the same root key from each other's cards, so a vault
-// between them exists as soon as both know each other. The curve library
-// refuses a shared secret of all zeros from a crafted public key.
-export function oneToOneRootKey(
+export type OneToOnePair = {
+  secret: Uint8Array;
+  lower: Uint8Array;
+  higher: Uint8Array;
+};
+
+// The curve library refuses a shared secret of all zeros from a crafted
+// public key.
+export function oneToOnePair(
   identity: Identity,
   peer: IdentityCard,
-): Uint8Array {
+): OneToOnePair {
   const order = compareBytes(identity.publicKey, peer.publicKey);
   if (order === 0) {
     throw new Error('A one-to-one vault needs two different people');
@@ -165,10 +239,18 @@ export function oneToOneRootKey(
     identity.wrappingKey,
     peer.wrappingPublicKey,
   );
-  const [lower, higher] =
-    order < 0
-      ? [identity.publicKey, peer.publicKey]
-      : [peer.publicKey, identity.publicKey];
+  return order < 0
+    ? { secret, lower: identity.publicKey, higher: peer.publicKey }
+    : { secret, lower: peer.publicKey, higher: identity.publicKey };
+}
+
+// Two people derive the same root key from each other's cards, so a vault
+// between them exists as soon as both know each other.
+export function oneToOneRootKey(
+  identity: Identity,
+  peer: IdentityCard,
+): Uint8Array {
+  const { secret, lower, higher } = oneToOnePair(identity, peer);
   return deriveKey(
     secret,
     bytesOf(`one-to-one:${toBase64Url(lower)}:${toBase64Url(higher)}`),

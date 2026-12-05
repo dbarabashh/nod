@@ -5,6 +5,7 @@ import {
   fileKeyOf,
   fromHex,
   identityCard,
+  identityCardV2,
   identityCodeOf,
   identityHex,
   identityOf,
@@ -31,6 +32,7 @@ import {
 } from './session.ts';
 import type { SingleFile } from './single-document-store.ts';
 import { extendsKnown, signRecord } from './access-list.ts';
+import { NeedsNewerBuild } from './team-place.ts';
 import {
   joinLink,
   openInviteFile,
@@ -135,6 +137,7 @@ function person(
     deviceId,
     identity,
     card: identityCard(identity),
+    cardV2: identityCardV2(identity),
     code: identityCodeOf(identity.publicKey),
     load: () => session.load({ key: rootKey, deviceId }),
     device,
@@ -151,6 +154,10 @@ const meeting = setSummary(
   startMeeting('m-1', 'Planning', 1_000),
   'We plan to ship teams.',
 );
+
+// What a device states it reads rides beside its notes (0005).
+const notesIn = (paths: string[]) =>
+  paths.filter((path) => !path.endsWith('/features.bin'));
 
 describe('teams on a relay', () => {
   it('lets a person ask to join by link, and an owner accept them with their name', async () => {
@@ -598,6 +605,7 @@ describe('a change of phrase', () => {
     const freshHex = identityHex(fresh.identity.publicKey);
     const handed = await owner.session.endIdentity(null, {
       card: fresh.card,
+      cardV2: fresh.cardV2,
       vaultId: vaultIdOf(fresh.rootKey),
     });
     assert.deepEqual(handed, {
@@ -645,6 +653,7 @@ describe('a change of phrase', () => {
     const fresh = person('laptop', relay.relays, randomKey(), owner.device);
     const ending = owner.session.endIdentity(null, {
       card: fresh.card,
+      cardV2: fresh.cardV2,
       vaultId: vaultIdOf(fresh.rootKey),
     });
     const waiting = owner.session.createTeam('Late', 'Olga', relay.host);
@@ -666,7 +675,7 @@ describe('a change of phrase', () => {
     const vaultId = await owner.session.createTeam('Owned', 'Olga', relay.host);
     await owner.session.shareMeeting(meeting, 'Planning', vaultId);
     await owner.session.round(null);
-    assert.equal(relay.files(vaultId).paths().length, 2);
+    assert.equal(notesIn(relay.files(vaultId).paths()).length, 2);
     await owner.session.leaveDevice(null);
     // The device's copies are gone; the identity is still the owner, and
     // its shares list still names the team for its other devices.
@@ -708,7 +717,11 @@ describe('a change of phrase that stops part way', () => {
     await owner.load();
     const fresh = person('laptop', failing, randomKey(), owner.device);
     const vaultId = await owner.session.createTeam('Owned', 'Olga', relay.host);
-    const successor = { card: fresh.card, vaultId: vaultIdOf(fresh.rootKey) };
+    const successor = {
+      card: fresh.card,
+      cardV2: fresh.cardV2,
+      vaultId: vaultIdOf(fresh.rootKey),
+    };
     const ended = await owner.session.endIdentity(null, successor);
     assert.equal(ended.handed.length, 1);
     assert.deepEqual(ended.unfinished, ['Owned']);
@@ -769,6 +782,7 @@ describe('a change of phrase that stops part way', () => {
     down = true;
     const ended = await owner.session.endIdentity(null, {
       card: fresh.card,
+      cardV2: fresh.cardV2,
       vaultId: vaultIdOf(fresh.rootKey),
     });
     assert.deepEqual(ended, { handed: [], unfinished: ['Owned'] });
@@ -835,7 +849,11 @@ describe('a change of phrase that stops part way', () => {
     });
     assert.equal(await owner.load(), false);
     await assert.rejects(
-      owner.session.endIdentity(null, { card: owner.card, vaultId: 'x' }),
+      owner.session.endIdentity(null, {
+        card: owner.card,
+        cardV2: owner.cardV2,
+        vaultId: 'x',
+      }),
       /shares couldn’t be read/,
     );
   });
@@ -878,6 +896,7 @@ describe('a change of phrase that stops part way', () => {
       );
       const successor = {
         card: fresh.card,
+        cardV2: fresh.cardV2,
         vaultId: vaultIdOf(fresh.rootKey),
       };
       void owner.session.endIdentity(null, successor);
@@ -925,6 +944,7 @@ describe('a change of phrase that stops part way', () => {
     await admin.session.round(null);
     await admin.session.endIdentity(null, {
       card: fresh.card,
+      cardV2: fresh.cardV2,
       vaultId: vaultIdOf(fresh.rootKey),
     });
     const state = relay.state(vaultId);
@@ -958,5 +978,101 @@ describe('a list that extends the known one', () => {
     assert.equal(extendsKnown([a, b], [a]), false);
     assert.equal(extendsKnown([a, b, c], [a, c, d]), false);
     assert.equal(extendsKnown([a, b], [b, a]), false);
+  });
+});
+
+describe('a list that needs a newer build', () => {
+  it('says so only when what it read extends the known list, and calls a cut-back list older', async () => {
+    const relay = createMemoryTeamRelay();
+    let mode: 'plain' | 'cut' | 'newer' = 'plain';
+    const relays: TeamRelays = {
+      ...relay.relays,
+      open: async (host, vaultId, identity) => {
+        const place = await relay.relays.open(host, vaultId, identity);
+        return {
+          ...place,
+          list: {
+            ...place.list,
+            read: async () => {
+              const records = await place.list.read();
+              if (mode === 'plain') {
+                return records;
+              }
+              throw new NeedsNewerBuild(
+                'This team uses a newer version of Nod. Update Nod to open it.',
+                mode === 'cut' ? records.slice(0, 1) : records,
+              );
+            },
+          },
+        };
+      },
+    };
+    const owner = person('laptop', relays);
+    await owner.load();
+    const vaultId = await owner.session.createTeam(
+      'Roadmap',
+      'Olga',
+      relay.host,
+    );
+    await owner.session.inviteToTeam(vaultId, 'reader', true);
+    mode = 'cut';
+    await assert.rejects(
+      owner.session.inviteToTeam(vaultId, 'reader', true),
+      /older team list than this device has seen/,
+    );
+    mode = 'newer';
+    await assert.rejects(
+      owner.session.inviteToTeam(vaultId, 'reader', true),
+      NeedsNewerBuild,
+    );
+  });
+});
+
+describe('adding a person by a version 2 card', () => {
+  it('writes the card’s version 1 part, so older builds keep reading the list', async () => {
+    const relay = createMemoryTeamRelay();
+    const owner = person('laptop', relay.relays);
+    const sam = person('phone', relay.relays);
+    await owner.load();
+    await sam.load();
+    const vaultId = await owner.session.createTeam(
+      'Roadmap',
+      'Olga',
+      relay.host,
+    );
+    const samIdentity = identityOf(sam.rootKey);
+    await owner.session.addTeamMembers(vaultId, [
+      { card: identityCardV2(samIdentity), role: 'reader', name: 'Sam' },
+    ]);
+    const member =
+      relay.state(vaultId)?.members[identityHex(samIdentity.publicKey)];
+    assert.equal(member?.card, identityCard(samIdentity));
+    assert.equal(member?.kemPublicKey, null);
+  });
+});
+
+describe('a team’s post-quantum protection', () => {
+  it('says the relay takes the new formats and who the team waits for, stating nothing before this device read its own vault', async () => {
+    const relay = createMemoryTeamRelay();
+    const owner = person('laptop', relay.relays);
+    await owner.load();
+    const vaultId = await owner.session.createTeam(
+      'Roadmap',
+      'Olga',
+      relay.host,
+    );
+    await owner.session.round(null);
+    assert.deepEqual(teamsOf(owner.session)[0]?.protection, {
+      postQuantum: false,
+      relaySupports: true,
+      waitingFor: [identityHex(owner.identity.publicKey)],
+    });
+    assert.equal(
+      relay
+        .files(vaultId)
+        .paths()
+        .some((path) => path.endsWith('/features.bin')),
+      false,
+    );
   });
 });

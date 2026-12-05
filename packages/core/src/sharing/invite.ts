@@ -30,9 +30,15 @@ import {
 } from './access-list.ts';
 
 export const inviteFileSchema = 1;
+// Schema 2 adds the seed of the invite's KEM key (0005), for invites made
+// once a team reads version 2 cards; it is shared by a `nod-join:v2:` link,
+// which builds from before release A refuse as no link at all.
+export const inviteFileSchemaV2 = 2;
 export const maxTeamNameLength = 120;
 const fileIdLength = 16;
 const linkPrefix = 'nod-join:v1:';
+const linkPrefixV2 = 'nod-join:v2:';
+const kemSeedPattern = /^[0-9a-f]{64}$/;
 const context = 'nod:invite:v1';
 
 // What the link's holder learns before asking to join, and the invite's
@@ -52,6 +58,8 @@ export type InviteFile = {
   // read yet.
   key: { wrap: string; keyId: string } | null;
   host: string;
+  // Schema 2 only: the seed of the invite's KEM key, as hex.
+  kemSeed?: string;
   // The inviter's identity signs what the file says, so a link can't name
   // someone it doesn't come from; the joiner then checks the list agrees.
   signature: string;
@@ -62,6 +70,8 @@ export type JoinLink = {
   fileId: string;
   key: Uint8Array;
   host: string;
+  // A link to a schema 2 file.
+  version?: 2;
 };
 
 export function isTeamName(value: unknown): value is string {
@@ -92,7 +102,12 @@ function signedFields(file: Omit<InviteFile, 'signature'>): Uint8Array[] {
     bytesOf(file.signingKey),
     bytesOf(file.wrappingKey),
     bytesOf(file.key ? `${file.key.keyId}:${file.key.wrap}` : ''),
+    ...(file.kemSeed === undefined ? [] : [bytesOf(file.kemSeed)]),
   ];
+}
+
+function purposeOf(file: { kemSeed?: string }) {
+  return file.kemSeed === undefined ? 'nod:sig:invite:v1' : 'nod:sig:invite:v2';
 }
 
 export function signInviteFile(
@@ -102,7 +117,7 @@ export function signInviteFile(
   return {
     ...file,
     signature: toBase64Url(
-      sign(inviter.signingKey, 'nod:sig:invite:v1', signedFields(file)),
+      sign(inviter.signingKey, purposeOf(file), signedFields(file)),
     ),
   };
 }
@@ -115,7 +130,13 @@ export function sealInviteFile(file: InviteFile): {
   const key = randomKey();
   const sealed = seal(
     key,
-    bytesOf(JSON.stringify({ schema: inviteFileSchema, ...file })),
+    bytesOf(
+      JSON.stringify({
+        schema:
+          file.kemSeed === undefined ? inviteFileSchema : inviteFileSchemaV2,
+        ...file,
+      }),
+    ),
     context,
   );
   return { sealed, key, fileId: inviteFileIdOf(sealed) };
@@ -148,9 +169,16 @@ export function openInviteFile(
   const wrapped = inviteKeyOf(field(raw, 'key'));
   const host = field(raw, 'host');
   const signature = field(raw, 'signature');
+  const schema = field(raw, 'schema');
+  const kemSeed = field(raw, 'kemSeed');
   const card = typeof inviter === 'string' ? parseIdentityCard(inviter) : null;
   if (
-    field(raw, 'schema') !== inviteFileSchema ||
+    !(
+      (schema === inviteFileSchema && kemSeed === undefined) ||
+      (schema === inviteFileSchemaV2 &&
+        typeof kemSeed === 'string' &&
+        kemSeedPattern.test(kemSeed))
+    ) ||
     !isTeamName(team) ||
     typeof inviter !== 'string' ||
     !card ||
@@ -181,11 +209,12 @@ export function openInviteFile(
     approval,
     key: wrapped,
     host,
+    ...(typeof kemSeed === 'string' ? { kemSeed } : {}),
   };
   return verify(
     card.publicKey,
     fromBase64Url(signature),
-    'nod:sig:invite:v1',
+    purposeOf(file),
     signedFields(file),
   )
     ? { ...file, signature }
@@ -217,12 +246,13 @@ function hostOf(text: string): string | null {
 
 // The host comes last, so a port in it can't be mistaken for a field.
 export function joinLink(link: JoinLink): string {
-  return `${linkPrefix}${link.vaultId}:${link.fileId}:${toBase64Url(link.key)}:${link.host}`;
+  return `${link.version === 2 ? linkPrefixV2 : linkPrefix}${link.vaultId}:${link.fileId}:${toBase64Url(link.key)}:${link.host}`;
 }
 
 export function parseJoinLink(text: string): JoinLink | null {
   const trimmed = text.trim();
-  if (!trimmed.startsWith(linkPrefix)) {
+  const version = trimmed.startsWith(linkPrefixV2) ? 2 : 1;
+  if (version === 1 && !trimmed.startsWith(linkPrefix)) {
     return null;
   }
   const parts = trimmed.slice(linkPrefix.length).split(':');
@@ -238,17 +268,21 @@ export function parseJoinLink(text: string): JoinLink | null {
     isInviteFileId(fileId) &&
     key.length === keyLength &&
     host
-    ? { vaultId, fileId, key, host }
+    ? version === 2
+      ? { vaultId, fileId, key, host, version }
+      : { vaultId, fileId, key, host }
     : null;
 }
 
 export function inviteKeysOf(file: InviteFile): {
   signingKey: Uint8Array;
   wrappingKey: Uint8Array;
+  kemSeed: Uint8Array | null;
 } {
   return {
     signingKey: fromHex(file.signingKey),
     wrappingKey: fromHex(file.wrappingKey),
+    kemSeed: file.kemSeed === undefined ? null : fromHex(file.kemSeed),
   };
 }
 

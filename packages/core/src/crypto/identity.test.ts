@@ -1,8 +1,13 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
+import { fromBase64Url, fromHex, toBase64Url } from './encoding.ts';
+import { kemKeyPairFromSeed } from './kem.ts';
+import { sign } from './signing.ts';
 import {
   blindedDeviceId,
+  cardV1Of,
   identityCard,
+  identityCardV2,
   identityCodeOf,
   identityOf,
   oneToOneRootKey,
@@ -143,8 +148,85 @@ describe('one-to-one root key', () => {
         oneToOneRootKey(alice, {
           publicKey: bob.publicKey,
           wrappingPublicKey: new Uint8Array(32),
+          kemPublicKey: null,
         }),
       /invalid private or public key/,
     );
+  });
+});
+
+describe('KEM key and version 2 card', () => {
+  it('derives the KEM key from the root key with its own HKDF info', () => {
+    // HKDF-SHA256(root 0x01 * 32, salt 'nod:vault', info 'identity-kem'),
+    // computed once with node:crypto.
+    const seed = fromHex(
+      'a2f20f23467427287a4e767d9867a8e339e8c50f13b6abbe8e8911d5adf7be09',
+    );
+    assert.deepEqual(alice.kemPublicKey, kemKeyPairFromSeed(seed).publicKey);
+    assert.deepEqual(
+      identityOf(new Uint8Array(32).fill(1)).kemPublicKey,
+      alice.kemPublicKey,
+    );
+    assert.notDeepEqual(bob.kemPublicKey, alice.kemPublicKey);
+    assert.notDeepEqual(alice.kemSecretKey, alice.wrappingKey);
+    assert.notDeepEqual(alice.kemSecretKey, alice.signingKey);
+  });
+
+  it('reads back all three keys, and a version 1 card has no KEM key', () => {
+    const card = identityCardV2(alice);
+    assert.match(card, /^nod-id:v2:[A-Za-z0-9_-]+$/);
+    assert.equal(card.length, 1888);
+    const parsed = parseIdentityCard(card);
+    assert.ok(parsed);
+    assert.deepEqual(parsed.publicKey, alice.publicKey);
+    assert.deepEqual(parsed.wrappingPublicKey, alice.wrappingPublicKey);
+    assert.deepEqual(parsed.kemPublicKey, alice.kemPublicKey);
+    assert.equal(parseIdentityCard(identityCard(alice))?.kemPublicKey, null);
+  });
+
+  it('gives back the version 1 card it carries', () => {
+    assert.equal(cardV1Of(identityCardV2(alice)), identityCard(alice));
+    assert.equal(cardV1Of(identityCard(alice)), identityCard(alice));
+    assert.equal(cardV1Of('nod-id:v2:AAAA'), null);
+  });
+
+  it('refuses a version 2 card that was changed, mixed or names an unusable KEM key', () => {
+    const body = fromBase64Url(
+      identityCardV2(alice).slice('nod-id:v2:'.length),
+    );
+    const v2 = (bytes: Uint8Array) => `nod-id:v2:${toBase64Url(bytes)}`;
+
+    const changedKem = body.slice();
+    changedKem[200] = (changedKem[200] ?? 0) ^ 1;
+    assert.equal(parseIdentityCard(v2(changedKem)), null);
+
+    const bobBody = fromBase64Url(
+      identityCardV2(bob).slice('nod-id:v2:'.length),
+    );
+    const mixed = Uint8Array.from([
+      ...bobBody.subarray(0, 128),
+      ...body.subarray(128),
+    ]);
+    assert.equal(parseIdentityCard(v2(mixed)), null);
+
+    assert.equal(parseIdentityCard(v2(body.subarray(0, 128))), null);
+    assert.equal(parseIdentityCard(`nod-id:v1:${toBase64Url(body)}`), null);
+
+    const twin = alice.kemPublicKey.slice();
+    twin[1215] = (twin[1215] ?? 0) | 0x80;
+    const v1 = body.subarray(0, 128);
+    const signedTwin = Uint8Array.from([
+      ...v1,
+      ...twin,
+      ...sign(alice.signingKey, 'nod:sig:card:v2', [v1, twin]),
+    ]);
+    assert.equal(parseIdentityCard(v2(signedTwin)), null);
+
+    const signedRight = Uint8Array.from([
+      ...v1,
+      ...alice.kemPublicKey,
+      ...sign(alice.signingKey, 'nod:sig:card:v2', [v1, alice.kemPublicKey]),
+    ]);
+    assert.ok(parseIdentityCard(v2(signedRight)));
   });
 });

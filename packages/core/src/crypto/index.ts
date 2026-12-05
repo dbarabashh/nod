@@ -12,20 +12,50 @@ export {
 } from './encoding.ts';
 export {
   blindedDeviceId,
+  cardV1Of,
   identityCard,
+  identityCardV2,
   identityCodeOf,
   identityHex,
   identityOf,
   isIdentityHex,
+  oneToOnePair,
   oneToOneRootKey,
   parseIdentityCard,
 } from './identity.ts';
-export type { Identity, IdentityCard } from './identity.ts';
+export type { Identity, IdentityCard, OneToOnePair } from './identity.ts';
+export {
+  decapsulateOneToOne,
+  encapsulateOneToOne,
+  createEncapsulations,
+  isOwnKemFile,
+  kemKeyHash,
+  openCardFile,
+  openStopFile,
+  openKemFile,
+  readKemFile,
+  sealCardFile,
+  sealStopFile,
+  sealKemFile,
+} from './one-to-one-v2.ts';
+export type {
+  KemFileReading,
+  OneToOneKem,
+  OneToOneKemFile,
+  OneToOneVaultFiles,
+  ShareEvent,
+} from './one-to-one-v2.ts';
 export {
   keyFromRecoveryPhrase,
   phraseWords,
   recoveryPhrase,
 } from './recovery.ts';
+export {
+  isUsableKemPublicKey,
+  kemKeyPairFromSeed,
+  kemPublicKeyLength,
+  kemSeedLength,
+} from './kem.ts';
 export { pairingProof } from './pairing-keys.ts';
 export {
   keyIdLength,
@@ -46,7 +76,17 @@ export {
   vaultCodeOf,
   vaultIdOf,
 } from './vault-keys.ts';
-export { openFor, sealFor, unwrapKey, wrapKey } from './wrap.ts';
+export {
+  hybridWrapLength,
+  openFor,
+  openForKem,
+  sealFor,
+  sealForKem,
+  unwrapKey,
+  unwrapKeyForKem,
+  wrapKey,
+  wrapKeyForKem,
+} from './wrap.ts';
 export {
   relayRequestScheme,
   relayRequestWindowMs,

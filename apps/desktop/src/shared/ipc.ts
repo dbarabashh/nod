@@ -123,10 +123,23 @@ export type SyncState =
       closed: boolean;
     };
 
+// Whether a shared vault's keys are post-quantum protected, and if not yet,
+// what it waits for: people (identities as hex) whose devices don't read the
+// new formats, or a relay that doesn't take them (null until it answers).
+export type VaultProtection = {
+  postQuantum: boolean;
+  relaySupports: boolean | null;
+  waitingFor: string[];
+};
+
 export type SharingPeer = {
   identity: string;
   code: string;
   stoppedAt: number | null;
+  peerStoppedAt: number | null;
+  protection: VaultProtection;
+  warning: string | null;
+  error: string | null;
 };
 
 export type ShareTargetKind = 'person' | 'team';
@@ -205,10 +218,16 @@ export type TeamInfo = {
   members: TeamMemberInfo[];
   invites: TeamInviteInfo[];
   requests: TeamRequestInfo[];
+  protection: VaultProtection;
   error: string | null;
 };
 
 export type JoinOutcome = { vaultId: string; pending: boolean };
+
+// Whether this device waits as a restored one before it changes a team:
+// for another device of the person (`devices`), or for the person to say
+// they lost the others, since none is in sight (`confirm`).
+export type RestoreWait = 'none' | 'devices' | 'confirm';
 
 export type SharingState =
   | { status: 'none' }
@@ -219,6 +238,7 @@ export type SharingState =
       teams: TeamInfo[];
       notes: SharedNoteInfo[];
       error: string | null;
+      restoreWait: RestoreWait;
     };
 
 export type McpScope = 'summaries' | 'transcripts';
@@ -393,6 +413,7 @@ export const IpcChannel = {
   addKnownTeam: 'sharing:add-known-team',
   renameTeam: 'sharing:rename-team',
   nameTeamMember: 'sharing:name-team-member',
+  stopRestoreWait: 'sharing:stop-restore-wait',
 } satisfies Record<
   Exclude<keyof AppApi, 'platform' | keyof typeof IpcEvent>,
   string
@@ -533,6 +554,7 @@ export type AppApi = {
     identity: string,
     name: string,
   ) => Promise<void>;
+  stopRestoreWait: () => Promise<boolean>;
   onSharingChanged: (callback: (state: SharingState) => void) => () => void;
   onDialogChanged: (callback: (open: boolean) => void) => () => void;
   getMcpState: () => Promise<McpState>;

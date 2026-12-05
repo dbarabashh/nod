@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import {
   blindedDeviceId,
+  fromHex,
   identityCard,
   identityOf,
   parseIdentityCard,
@@ -23,6 +24,7 @@ import {
   oneToOneKeyId,
   oneToOneKeys,
   oneToOneVault,
+  oneToOneVaultV2,
   sharedNoteDocuments,
   sharesDocuments,
 } from './vaults.ts';
@@ -82,6 +84,27 @@ describe('one-to-one vault', () => {
     assert.equal(fromBob.token, fromAlice.token);
     assert.deepEqual(fromBob.fileKey, fromAlice.fileKey);
     assert.notEqual(oneToOneVault(alice, cardOf(carol)).id, fromAlice.id);
+  });
+
+  it('moves to a second vault derived from root key2 the same way', () => {
+    // Root key2 of Bob and Alice, from the known-answer test of
+    // crypto/one-to-one-v2; the expected values come from node:crypto.
+    const rootKey2 = fromHex(
+      '514148913c6a04458711d03b4f550586394b7c0dff9ef7d3f2dfede453eb8e62',
+    );
+    const fromBob = oneToOneVaultV2(bob, cardOf(alice), rootKey2);
+    const fromAlice = oneToOneVaultV2(alice, cardOf(bob), rootKey2);
+    assert.equal(fromBob.id, 'b4ab2814d04722696cdcb9068163fadd');
+    assert.equal(
+      fromBob.token,
+      'a007d28ecf65fbf48a7b6bf56466ce173c15e29316d30190c382ca7bbdeb567a',
+    );
+    assert.equal(
+      Buffer.from(fromBob.fileKey).toString('hex'),
+      '6af9f6f45204a3de36d0c31707e5afd66d293d42bc8eb17c0fb49d0945377156',
+    );
+    assert.deepEqual(fromAlice.fileKey, fromBob.fileKey);
+    assert.notEqual(fromBob.id, oneToOneVault(bob, cardOf(alice)).id);
   });
 
   it('carries a note from one person to the other and their edits back', async () => {

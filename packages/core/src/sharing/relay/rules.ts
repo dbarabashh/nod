@@ -1,4 +1,9 @@
-import { fromBase64Url, textOf, toHex } from '../../crypto/encoding.ts';
+import {
+  bytesOf,
+  fromBase64Url,
+  textOf,
+  toHex,
+} from '../../crypto/encoding.ts';
 import { identityHex, isIdentityHex } from '../../crypto/identity.ts';
 import {
   relayRequestWindowMs,
@@ -10,6 +15,7 @@ import { parseMembersPath, parseNotePath } from '../../sync/layout.ts';
 import {
   isJoinRecord,
   isRecordId,
+  recordJson,
   type RecordBody,
   type RecordType,
   type SignedAccessRecord,
@@ -25,7 +31,13 @@ import {
   type JoinRequest,
 } from '../access-list-validator.ts';
 import { isInviteFileId } from '../invite.ts';
-import { maxInviteFileBytes, maxRecordBytes } from '../team-place.ts';
+import {
+  listLastHeader,
+  listMoreHeader,
+  maxInviteFileBytes,
+  maxListPageBytes,
+  maxRecordBytes,
+} from '../team-place.ts';
 
 // `limit: 'writes'` marks a refusal that stops only writes, so the client
 // keeps reading (the relay sends it as `x-relay-refusal: writes`).
@@ -80,15 +92,29 @@ export function relayRoute(pathname: string): RelayRoute | null {
   };
 }
 
+// What a device says it reads (0005), its version 2 card and a one-to-one
+// KEM ciphertext: small files, capped so a reader's one writable file can't
+// become storage.
+export const maxFeaturesBytes = 1024;
+// A person's own features file also carries their teams' floors.
+export const maxDeviceFeaturesBytes = 64 * 1024;
+export const maxCardFileBytes = 4 * 1024;
+const smallFilePattern = /^devices\/[^/]+\/(features|card|kem|stopped)\.bin$/;
+
 export function bodyLimitFor(
   kind: RouteKind | undefined,
   fileBytes: number,
+  path = '',
 ): number {
   if (kind === 'acl') {
     return maxRecordBytes;
   }
   if (kind === 'invites') {
     return maxInviteFileBytes;
+  }
+  const small = smallFilePattern.exec(path);
+  if (small) {
+    return small[1] === 'features' ? maxDeviceFeaturesBytes : maxCardFileBytes;
   }
   return fileBytes;
 }
@@ -102,12 +128,40 @@ export function isTeamDeviceId(value: string): boolean {
   return teamDevicePattern.test(value);
 }
 
-// Only notes and the members file exist in a team vault.
+const teamFeaturesPattern = /^devices\/[0-9a-f]{64}\/features\.bin$/;
+
+function isTeamFeaturesPath(path: string): boolean {
+  return teamFeaturesPattern.test(path);
+}
+
+// Only notes, the members file and what each device reads exist in a team
+// vault.
 export function isTeamFilePath(path: string): boolean {
   return (
-    (parseNotePath(path) !== null || parseMembersPath(path) !== null) &&
+    (parseNotePath(path) !== null ||
+      parseMembersPath(path) !== null ||
+      isTeamFeaturesPath(path)) &&
     isTeamDeviceId(path.split('/')[1] ?? '')
   );
+}
+
+// A reader's only file is one per device, so a reader binds a few folders,
+// not enough of them to fill the vault's file count for everyone else.
+export const maxReaderFolders = 4;
+
+export function readerFolderRefusal(
+  state: AccessState,
+  me: string,
+  bindings: Record<string, string>,
+  device: string,
+): Refusal | null {
+  if (roleOf(state, me) !== 'reader' || bindings[device] === me) {
+    return null;
+  }
+  const mine = Object.values(bindings).filter((who) => who === me).length;
+  return mine >= maxReaderFolders
+    ? refusal(403, 'a reader writes from a few devices only')
+    : null;
 }
 
 export function teamFileDeviceOf(path: string): string {
@@ -115,7 +169,7 @@ export function teamFileDeviceOf(path: string): string {
 }
 
 const vaultFilePattern =
-  /^devices\/[A-Za-z0-9_-]{1,64}\/((meetings|notes)\/[A-Za-z0-9_-]{1,64}\.bin|closed\.json|shares\.bin)$/;
+  /^devices\/[A-Za-z0-9_-]{1,64}\/((meetings|notes)\/[A-Za-z0-9_-]{1,64}\.bin|closed\.json|shares\.bin|features\.bin|card\.bin|kem\.bin|stopped\.bin)$/;
 const listingPrefixPattern =
   /^(devices\/([A-Za-z0-9_-]{1,64}\/((meetings|notes)\/)?)?)?$/;
 
@@ -423,8 +477,13 @@ export function authorizeTeamWrite(
   if (!isTeamFilePath(path)) {
     return refusal(400, 'not a team file');
   }
-  if (!canWrite(role)) {
+  // A reader writes one file: what their devices read, so a team can wait
+  // for them before it moves to a format they can't open (0005).
+  if (!canWrite(role) && !isTeamFeaturesPath(path)) {
     return refusal(403, 'readers don’t write');
+  }
+  if (isTeamFeaturesPath(path) && body.length > maxFeaturesBytes) {
+    return refusal(413, 'too large for what a device reads');
   }
   if (parseMembersPath(path) !== null && !canManage(role)) {
     return refusal(403, 'only an owner or admin names members');
@@ -634,4 +693,52 @@ export function nextInviteFiles(
     invites: { ...Object.fromEntries(live), [fileId]: now },
     expired,
   };
+}
+
+// What a relay accepts beyond what 0003 describes (0005). A client writes a
+// new record or file through a relay only once this answer names it.
+export const relayFeatures = [
+  'card:v2',
+  'wrap:v2',
+  'one-to-one:v2',
+  'list-pages',
+];
+export const featuresPath = '/v1/features';
+
+export function featuresBody(): string {
+  return JSON.stringify({ features: relayFeatures });
+}
+
+export { listLastHeader, listMoreHeader, maxListPageBytes };
+
+export type ListPage = { body: Uint8Array; last: string; more: boolean };
+
+// The records after the one named, at most a page of them; an empty `after`
+// starts at the root, so a device with no list reads it in pages too. A
+// record the list doesn't hold answers null, which a client takes as a list
+// that went back.
+export function listPage(
+  records: SignedAccessRecord[],
+  after: string,
+  maxBytes = maxListPageBytes,
+): ListPage | null {
+  const start =
+    after === '' ? 0 : records.findIndex((record) => record.id === after) + 1;
+  if (start === 0 && after !== '') {
+    return null;
+  }
+  const parts: string[] = [];
+  let size = 2;
+  let last = after;
+  for (const record of records.slice(start)) {
+    const part = JSON.stringify(recordJson(record));
+    const length = bytesOf(part).length + (parts.length > 0 ? 1 : 0);
+    if (parts.length > 0 && size + length > maxBytes) {
+      return { body: bytesOf(`[${parts.join(',')}]`), last, more: true };
+    }
+    parts.push(part);
+    size += length;
+    last = record.id;
+  }
+  return { body: bytesOf(`[${parts.join(',')}]`), last, more: false };
 }

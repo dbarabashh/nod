@@ -41,10 +41,13 @@ function keyOf(note: NoteRef): string {
 function NoteDetail({
   info,
   readOnly,
+  stopped,
   onBack,
 }: {
   info: SharedNoteInfo;
   readOnly: boolean;
+  // The other person stopped sharing, so an edit would reach no one.
+  stopped: boolean;
   onBack: () => void;
 }) {
   const titleId = useId();
@@ -107,9 +110,11 @@ function NoteDetail({
             <p className="sharing__note">
               {homeOf(info)} on {dateTimeFormat.format(new Date(info.sharedAt))}
               .{' '}
-              {readOnly
-                ? 'You can read it but not change it.'
-                : 'Everyone who can write there can edit it; edits merge.'}
+              {stopped
+                ? 'They stopped sharing with you. You can read it but not change it.'
+                : readOnly
+                  ? 'You can read it but not change it.'
+                  : 'Everyone who can write there can edit it; edits merge.'}
             </p>
           </div>
           {state.status === 'error' ? (
@@ -158,16 +163,25 @@ export function SharedNotesView({ open = null }: { open?: NoteRef | null }) {
       />
     );
   }
-  const { notes, teams } = state.value;
+  const { notes, teams, peers } = state.value;
   const shown = notes.find((note) => sameNote(note, selected)) ?? null;
+  const stoppedHere = (note: SharedNoteInfo) =>
+    note.kind === 'person' &&
+    peers.some(
+      (peer) => peer.identity === note.target && peer.peerStoppedAt !== null,
+    );
   if (shown) {
     return (
       <NoteDetail
         key={keyOf(shown)}
         info={shown}
-        readOnly={teams.some(
-          (team) => team.vaultId === shown.target && team.role === 'reader',
-        )}
+        readOnly={
+          stoppedHere(shown) ||
+          teams.some(
+            (team) => team.vaultId === shown.target && team.role === 'reader',
+          )
+        }
+        stopped={stoppedHere(shown)}
         onBack={() => setSelected(null)}
       />
     );

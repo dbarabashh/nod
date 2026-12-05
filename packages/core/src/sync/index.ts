@@ -13,6 +13,7 @@ export {
   parseMeetingPath,
   parseNotePath,
   parseSharesPath,
+  featuresPath,
   sharesContext,
   sharesPath,
 } from './layout.ts';

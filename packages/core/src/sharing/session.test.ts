@@ -56,6 +56,15 @@ const relay = () => {
   return { transport, place };
 };
 
+// What a device states it reads rides beside its notes, and a device that
+// stops a share leaves its signed stop there (0005).
+const notesIn = (paths: string[]) =>
+  paths.filter(
+    (path) => !path.endsWith('/features.bin') && !path.endsWith('/stopped.bin'),
+  );
+const stopsIn = (paths: string[]) =>
+  paths.filter((path) => path.endsWith('/stopped.bin'));
+
 describe('sharing session', () => {
   it('knows nothing before a recovery phrase exists', async () => {
     const alice = person(randomKey(), 'laptop');
@@ -102,8 +111,11 @@ describe('sharing session', () => {
     );
     const note = await bob.session.note(seen.notes[0]?.target ?? '', shared.id);
     assert.equal(note.summary, 'We plan to ship sharing.');
-    assert.equal(transport.paths().length, 1);
-    assert.match(transport.paths()[0] ?? '', /^devices\/[0-9a-f]{64}\/notes\//);
+    assert.equal(notesIn(transport.paths()).length, 1);
+    assert.match(
+      notesIn(transport.paths())[0] ?? '',
+      /^devices\/[0-9a-f]{64}\/notes\//,
+    );
   });
 
   it('lets the other side edit, and stopping removes this device’s copies', async () => {
@@ -135,16 +147,17 @@ describe('sharing session', () => {
       (await alice.session.note(bobId, shared.id)).summary,
       'First draft, reviewed.',
     );
-    assert.equal(transport.paths().length, 2);
+    assert.equal(notesIn(transport.paths()).length, 2);
 
     await alice.session.stopPeer(bobId, place);
-    assert.equal(transport.paths().length, 1);
+    assert.equal(notesIn(transport.paths()).length, 1);
+    assert.equal(stopsIn(transport.paths()).length, 1);
     const after = alice.session.snapshot();
     assert.equal(after.status, 'ready');
     assert.equal(after.peers[0]?.stoppedAt, 1_001);
     assert.deepEqual(after.notes, []);
     await alice.session.round(place);
-    assert.equal(transport.paths().length, 1);
+    assert.equal(notesIn(transport.paths()).length, 1);
     const later = alice.session.snapshot();
     assert.equal(later.status, 'ready');
     assert.deepEqual(later.notes, []);
@@ -252,7 +265,7 @@ describe('sharing session, the edges', () => {
       bobId,
     );
     await laptop.session.round(place);
-    assert.equal(transport.paths().length, 1);
+    assert.equal(notesIn(transport.paths()).length, 1);
 
     // The person's own vault carries the shares list between their devices.
     const personal = createMemoryTransport();
@@ -276,7 +289,8 @@ describe('sharing session, the edges', () => {
     await laptopShares.sync();
 
     await laptop.session.round(place);
-    assert.equal(transport.paths().length, 0);
+    assert.deepEqual(notesIn(transport.paths()), []);
+    assert.equal(stopsIn(transport.paths()).length, 2);
     const after = laptop.session.snapshot();
     assert.equal(after.status, 'ready');
     assert.notEqual(after.peers[0]?.stoppedAt, null);

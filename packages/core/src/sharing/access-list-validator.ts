@@ -1,13 +1,18 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import {
   bytesOf,
   fromBase64Url,
   fromHex,
   identityHex,
+  isUsableKemPublicKey,
   parseIdentityCard,
+  toBase64Url,
   toHex,
   verify,
 } from '../crypto/index.ts';
 import {
+  isClassicalWrap,
+  isHybridWrap,
   joinTypes,
   teamVaultIdOf,
   type GrantedRole,
@@ -17,10 +22,13 @@ import {
   type SignedAccessRecord,
 } from './access-list.ts';
 
+const maxLegacyNameLength = 400;
+
 export type Member = {
   identity: string;
   card: string;
   wrappingPublicKey: string;
+  kemPublicKey: string | null;
   role: Role;
   leaving: boolean;
   // The name a joiner chose, sealed for their inviter alone.
@@ -31,6 +39,7 @@ export type Invite = {
   id: string;
   signingPublicKey: string;
   wrappingPublicKey: string;
+  kemPublicKey: string | null;
   role: GrantedRole;
   approval: boolean;
   wrap: string | null;
@@ -42,10 +51,16 @@ export type JoinRequest = {
   identity: string;
   card: string;
   wrappingPublicKey: string;
+  kemPublicKey: string | null;
   invite: string;
   name: string | null;
   status: 'pending' | 'accepted' | 'declined';
 };
+
+// The highest card each identity has shown in this list, kept after it
+// leaves: a card's version only goes up and a KEM key never changes, so an
+// identity removed and added again can't come back with less.
+export type CardSeen = { version: 1 | 2; kem: string | null };
 
 // The root key of one generation, as the list hands it out: wrapped for
 // each recipient by the record that let them in or rotated the key, and the
@@ -71,6 +86,10 @@ export type AccessState = {
   requests: Record<string, JoinRequest>;
   generations: Generation[];
   seen: string[];
+  cards: Record<string, CardSeen>;
+  // Set by the post-quantum rotation: from then on the list takes no
+  // version 1 card and no classical wrap.
+  hybridOnly: boolean;
 };
 
 export type Validation =
@@ -144,16 +163,49 @@ export function pendingRequests(state: AccessState): JoinRequest[] {
 
 const refuse = (reason: string): Validation => ({ ok: false, reason });
 
-function cardOf(
-  card: string,
-): { identity: string; wrappingPublicKey: string } | null {
+type ParsedCard = {
+  identity: string;
+  wrappingPublicKey: string;
+  kemPublicKey: string | null;
+};
+
+function cardOf(card: string): ParsedCard | null {
   const parsed = parseIdentityCard(card);
   return parsed
     ? {
         identity: identityHex(parsed.publicKey),
         wrappingPublicKey: toHex(parsed.wrappingPublicKey),
+        kemPublicKey: parsed.kemPublicKey
+          ? toBase64Url(parsed.kemPublicKey)
+          : null,
       }
     : null;
+}
+
+function kemHash(kemPublicKey: string): string {
+  return toHex(sha256(fromBase64Url(kemPublicKey)));
+}
+
+function noteCard(state: AccessState, card: ParsedCard): string | null {
+  const before = state.cards[card.identity];
+  const kem = card.kemPublicKey ? kemHash(card.kemPublicKey) : null;
+  if (before?.version === 2 && kem === null) {
+    return 'this identity has shown a version 2 card already';
+  }
+  if (before?.kem && kem !== null && before.kem !== kem) {
+    return 'an identity’s KEM key never changes';
+  }
+  if (state.hybridOnly && kem === null) {
+    return 'this team takes only version 2 cards';
+  }
+  state.cards[card.identity] = { version: kem ? 2 : 1, kem };
+  return null;
+}
+
+// A recipient with a KEM key gets a hybrid wrap and one without a classical
+// wrap, so nobody can hand a version 2 member a key a quantum computer opens.
+function wrapFits(wrap: string, kemPublicKey: string | null): boolean {
+  return kemPublicKey ? isHybridWrap(wrap) : isClassicalWrap(wrap);
 }
 
 function joinProofHolds(
@@ -186,6 +238,7 @@ function clone(state: AccessState): AccessState {
       wraps: { ...generation.wraps },
     })),
     seen: [...state.seen],
+    cards: { ...state.cards },
   };
 }
 
@@ -253,9 +306,22 @@ function rotate(
   // no longer the current one, so every rotation retires them.
   retireNoApprovalInvites(state);
   const recipients = new Set(Object.keys(change.wraps));
-  const expected = new Set(
-    Object.values(state.members).map((member) => member.wrappingPublicKey),
-  );
+  const members = Object.values(state.members);
+  const expected = new Set(members.map((member) => member.wrappingPublicKey));
+  if (
+    members.some((member) => {
+      const wrap = change.wraps[member.wrappingPublicKey];
+      return wrap !== undefined && !wrapFits(wrap, member.kemPublicKey);
+    })
+  ) {
+    return 'a member’s wrap doesn’t match their card';
+  }
+  if (change.hybridOnly) {
+    if (members.some((member) => member.kemPublicKey === null)) {
+      return 'the post-quantum rotation needs every member on a version 2 card';
+    }
+    state.hybridOnly = true;
+  }
   if ([...expected].some((recipient) => !recipients.has(recipient))) {
     return 'the new key isn’t wrapped for every remaining member';
   }
@@ -296,10 +362,18 @@ function addMember(
   if (wrappingKeyTaken(state, parsed.wrappingPublicKey)) {
     return 'that wrapping key already belongs to someone in the team';
   }
+  if (wrap !== null && !wrapFits(wrap, parsed.kemPublicKey)) {
+    return 'the wrap doesn’t match the card';
+  }
+  const cardRefused = noteCard(state, parsed);
+  if (cardRefused) {
+    return cardRefused;
+  }
   state.members[parsed.identity] = {
     identity: parsed.identity,
     card,
     wrappingPublicKey: parsed.wrappingPublicKey,
+    kemPublicKey: parsed.kemPublicKey,
     role,
     leaving: false,
     name,
@@ -344,6 +418,22 @@ function apply(
       if (body.approval ? body.wrap !== null : body.wrap === null) {
         return 'an invite wraps the key exactly when joining needs no approval';
       }
+      const kemPublicKey = body.kemPublicKey ?? null;
+      // KEM keys aren't required to be unique: a card can't prove it holds
+      // one, so refusing a second use would let anyone in the list block the
+      // key's owner, and a wrap to a borrowed key opens only for its owner.
+      if (
+        kemPublicKey !== null &&
+        !isUsableKemPublicKey(fromBase64Url(kemPublicKey))
+      ) {
+        return 'an invite’s KEM key must be usable';
+      }
+      if (state.hybridOnly && kemPublicKey === null) {
+        return 'this team takes only invites with a KEM key';
+      }
+      if (body.wrap !== null && !wrapFits(body.wrap, kemPublicKey)) {
+        return 'the invite’s wrap doesn’t match its keys';
+      }
       if (
         Object.values(state.invites).some(
           (invite) =>
@@ -358,6 +448,7 @@ function apply(
         id: record.id,
         signingPublicKey: body.signingPublicKey,
         wrappingPublicKey: body.wrappingPublicKey,
+        kemPublicKey,
         role: body.role,
         approval: body.approval,
         wrap: body.wrap,
@@ -400,6 +491,17 @@ function apply(
       if (!joinProofHolds(invite, record.author, body.proof)) {
         return 'the join proof doesn’t hold';
       }
+      // Anyone with a link writes a join. Until the invite shows the team
+      // reads version 2 cards, a join stays within what builds from before
+      // release A parse, or one link could make the list unreadable to them.
+      if (
+        invite.kemPublicKey === null &&
+        !state.hybridOnly &&
+        (parsed.kemPublicKey !== null ||
+          (body.name !== null && body.name.length > maxLegacyNameLength))
+      ) {
+        return 'this invite takes only a version 1 card and a short name';
+      }
       if (body.type === 'inviteJoin') {
         return addMember(
           state,
@@ -419,11 +521,16 @@ function apply(
       if (pending.length >= maxPendingPerInvite) {
         return 'too many requests wait on this invite';
       }
+      const cardRefused = noteCard(state, parsed);
+      if (cardRefused) {
+        return cardRefused;
+      }
       state.requests[record.id] = {
         id: record.id,
         identity: parsed.identity,
         card: body.card,
         wrappingPublicKey: parsed.wrappingPublicKey,
+        kemPublicKey: parsed.kemPublicKey,
         invite: invite.id,
         name: body.name,
         status: 'pending',
@@ -562,6 +669,32 @@ function apply(
       noteWriter(state, record.author);
       return null;
     }
+    case 'cardChange': {
+      const member = state.members[record.author];
+      const parsed = cardOf(body.card);
+      if (!member) {
+        return 'only a member changes their card';
+      }
+      if (!parsed || parsed.identity !== record.author) {
+        return 'the card isn’t the author’s';
+      }
+      if (parsed.wrappingPublicKey !== member.wrappingPublicKey) {
+        return 'a card change keeps the wrapping key';
+      }
+      if (!parsed.kemPublicKey || member.kemPublicKey !== null) {
+        return 'a card changes once, from version 1 to version 2';
+      }
+      const cardRefused = noteCard(state, parsed);
+      if (cardRefused) {
+        return cardRefused;
+      }
+      state.members[record.author] = {
+        ...member,
+        card: body.card,
+        kemPublicKey: parsed.kemPublicKey,
+      };
+      return null;
+    }
     default:
       return 'unknown record';
   }
@@ -587,6 +720,9 @@ export function startAccessList(
   if (!owner || owner.identity !== root.author) {
     return refuse('the root is signed by someone other than its owner');
   }
+  if (!wrapFits(body.wrap, owner.kemPublicKey)) {
+    return refuse('the root’s wrap doesn’t match the owner’s card');
+  }
   return {
     ok: true,
     state: {
@@ -598,6 +734,7 @@ export function startAccessList(
           identity: owner.identity,
           card: body.card,
           wrappingPublicKey: owner.wrappingPublicKey,
+          kemPublicKey: owner.kemPublicKey,
           role: 'owner',
           leaving: false,
           name: null,
@@ -618,6 +755,13 @@ export function startAccessList(
         },
       ],
       seen: [root.id],
+      cards: {
+        [owner.identity]: {
+          version: owner.kemPublicKey ? 2 : 1,
+          kem: owner.kemPublicKey ? kemHash(owner.kemPublicKey) : null,
+        },
+      },
+      hybridOnly: false,
     },
   };
 }

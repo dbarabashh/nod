@@ -26,6 +26,7 @@ import {
   mayRemoveTeamFile,
   teamFileDeviceOf,
 } from '../relay/rules.ts';
+import { relayFeatures } from '../relay/rules.ts';
 import type { TeamRelays } from '../session.ts';
 import { HeadMoved, NotAMember, type TeamPlace } from '../team-place.ts';
 import type { CurrentKey } from '../team-records.ts';
@@ -104,9 +105,9 @@ type TeamRecord = { records: SignedAccessRecord[]; state: AccessState };
 export function createMemoryTeamRelay(
   host = 'https://relay.test/',
   limits = {
-    listBytes: 8 * 1024 * 1024,
-    reserveBytes: 1024 * 1024,
-    ownerReserveBytes: 512 * 1024,
+    listBytes: 32 * 1024 * 1024,
+    reserveBytes: 2 * 1024 * 1024,
+    ownerReserveBytes: 1024 * 1024,
   },
 ) {
   const teams = new Map<string, TeamRecord>();
@@ -146,6 +147,7 @@ export function createMemoryTeamRelay(
     };
     const files = transportOf(vaultId);
     return {
+      features: async () => [...relayFeatures],
       list: {
         read: async () => {
           const team = teams.get(vaultId);

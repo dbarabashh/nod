@@ -342,7 +342,7 @@ describe('stopping while a round runs', () => {
     const slow: RelayTransport = {
       ...transport,
       write: async (path, data) => {
-        if (path.includes('phone-1')) {
+        if (path.includes('phone-1') && !path.endsWith('/features.bin')) {
           phoneWrites += 1;
         }
         return transport.write(path, data);
@@ -373,9 +373,10 @@ describe('stopping while a round runs', () => {
     release();
     await stopping;
     assert.equal(phoneWrites, 0);
-    assert.equal(
-      published().some((path) => path.includes('phone-1')),
-      false,
+    // Only the farewell that says this phone left stays (0005).
+    assert.deepEqual(
+      published().filter((path) => path.includes('phone-1')),
+      ['devices/phone-1/features.bin'],
     );
   });
 });
@@ -793,7 +794,11 @@ describe('sharing on the phone', () => {
       now: () => 5,
       sharing: {
         load: async (vault) => {
-          seen.push(vault ? vault.deviceId : null);
+          seen.push(
+            vault
+              ? `${vault.deviceId}${vault.restored ? ' restored' : ''}`
+              : null,
+          );
           return vault !== null;
         },
         sharesEngine: async () => {
@@ -815,13 +820,15 @@ describe('sharing on the phone', () => {
 
     await session.pair({ key, relayUrl: relay });
     await session.refresh();
-    assert.deepEqual(seen, [null, 'phone-1']);
+    assert.deepEqual(seen, [null, 'phone-1 restored']);
     assert.equal(sharesRounds, 1);
     // Pairing runs a round of its own before the one asked for.
     assert.deepEqual(rounds, [relay, relay]);
 
+    await session.pair({ key, relayUrl: relay });
+    assert.deepEqual(seen, [null, 'phone-1 restored', 'phone-1']);
     await session.unpair();
-    assert.deepEqual(seen, [null, 'phone-1', null]);
+    assert.deepEqual(seen, [null, 'phone-1 restored', 'phone-1', null]);
     await session.refresh();
     assert.deepEqual(rounds, [relay, relay]);
   });

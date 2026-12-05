@@ -516,6 +516,7 @@ describe('sync handlers', () => {
         sharesEngine: async () => null,
         round: async () => {},
         leaveDevice: async () => {},
+        closeDevice: async () => {},
         unreachableTeams: async () => ['Road\n\nmap', 'Plans'],
         endIdentity: async () => {
           ended += 1;
