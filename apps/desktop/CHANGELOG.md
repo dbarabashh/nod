@@ -6,6 +6,8 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-05
+
 - Shared notes and teams are protected against future quantum computers.
   Once everyone in a share runs this version, the keys that open it are
   exchanged with ML-KEM as well as X25519, so notes someone copies off a
