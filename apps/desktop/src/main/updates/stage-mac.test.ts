@@ -77,6 +77,94 @@ describe('stageMacRelease', () => {
     );
   });
 
+  it('accepts its own ZIP from an update server that isn’t GitHub', async () => {
+    const own = 'https://updates.example.com/download/desktop-v1.3.0';
+    const body = feed(`${own}/${zip}`);
+    assert.equal(
+      await stageMacRelease({
+        manifest: manifestFor(body),
+        arch: 'arm64',
+        filesUrl: own,
+        zipName: (arch, version) => `Nod-darwin-${arch}-${version}.zip`,
+        fetchBytes: async () => body,
+      }),
+      `${own}/RELEASES-darwin-arm64.json`,
+    );
+  });
+
+  it('accepts the ZIP under the repository’s earlier name', async () => {
+    const body = feed(
+      'https://github.com/owner/old-repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    );
+    assert.equal(
+      await stage(manifestFor(body), body),
+      `${files}/RELEASES-darwin-arm64.json`,
+    );
+  });
+
+  for (const [what, url] of [
+    [
+      'is on another host',
+      'https://example.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'is under another owner',
+      'https://github.com/other/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'is outside the releases',
+      'https://github.com/owner/repo/raw/main/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'uses a repository name of dots',
+      'https://github.com/owner/../releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'hides another host behind a backslash',
+      'https://github.com\\@example.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'carries a tab',
+      'https://git\thub.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'carries encoded dots',
+      'https://github.com/owner/repo/releases/download/desktop-v1.0.0/%2e%2e/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'carries a query',
+      'https://github.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip?x=1',
+    ],
+    [
+      'carries a fragment',
+      'https://github.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip#x',
+    ],
+    [
+      'carries a user',
+      'https://user@github.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'carries a password',
+      'https://:p@github.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'is under the test release’s tag',
+      'https://github.com/owner/repo/releases/download/desktop-test-v1.3.0/Nod-darwin-arm64-1.3.0.zip',
+    ],
+    [
+      'is for another architecture',
+      'https://github.com/owner/repo/releases/download/desktop-v1.3.0/Nod-darwin-x64-1.3.0.zip',
+    ],
+  ]) {
+    it(`refuses a signed feed whose ZIP ${what}`, async () => {
+      const body = feed(url);
+      await assert.rejects(
+        stage(manifestFor(body), body),
+        /names another release/,
+      );
+    });
+  }
+
   it('refuses a release without an update for this architecture', async () => {
     const body = feed(`${files}/${zip}`);
     const manifest = manifestFor(body);

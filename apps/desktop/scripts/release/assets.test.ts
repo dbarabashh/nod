@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   checksums,
   compareAssets,
+  macFeedBase,
   macFeeds,
   releaseAssets,
   releaseManifest,
@@ -136,5 +137,30 @@ describe('checksums', () => {
       ),
       'cc  RELEASES\naa  a.dmg\nbb  b.zip\n',
     );
+  });
+});
+
+describe('macFeedBase', () => {
+  it('keeps the repository’s own address when nothing else is set', () => {
+    assert.equal(macFeedBase(base, undefined), base);
+    assert.equal(macFeedBase(base, ''), base);
+  });
+
+  it('uses the repository’s earlier name', () => {
+    assert.equal(
+      macFeedBase(base, 'https://github.com/owner/old-repo/releases'),
+      'https://github.com/owner/old-repo/releases',
+    );
+  });
+
+  it('refuses another owner or a mistyped address', () => {
+    for (const earlier of [
+      'https://github.com/other/old-repo/releases',
+      'https://github.com/owner/old-repo',
+      'https://github.com/owner/old-repo/releases/',
+      'https://example.com/owner/old-repo/releases',
+    ]) {
+      assert.throws(() => macFeedBase(base, earlier), /NOD_MAC_FEED_URL/);
+    }
   });
 });

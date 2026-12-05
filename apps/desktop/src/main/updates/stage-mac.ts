@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { macFeedFile } from './feed.ts';
+import { isRenamedRepositoryUrl, macFeedFile } from './feed.ts';
 import type { Manifest } from './manifest.ts';
 
 type MacStage = {
@@ -14,6 +14,17 @@ function field(raw: unknown, key: string): unknown {
   return typeof raw === 'object' && raw !== null
     ? Reflect.get(raw, key)
     : undefined;
+}
+
+// Squirrel downloads the ZIP the feed names without checking its hash, so
+// the URL must name this release's own ZIP, as an exact string. Copies built
+// before a rename compare it to their own address, so a feed for them names
+// the ZIP under the repository's earlier name.
+function isOwnZip(url: unknown, expected: string) {
+  return (
+    typeof url === 'string' &&
+    (url === expected || isRenamedRepositoryUrl(expected, url))
+  );
 }
 
 // Squirrel.Mac installs any release its feed names, older or not, as long as
@@ -45,7 +56,7 @@ export async function stageMacRelease(stage: MacStage): Promise<string> {
     !Array.isArray(releases) ||
     releases.length !== 1 ||
     field(update, 'version') !== manifest.version ||
-    field(update, 'url') !== `${filesUrl}/${zip}`
+    !isOwnZip(field(update, 'url'), `${filesUrl}/${zip}`)
   ) {
     throw new Error('The macOS feed names another release.');
   }

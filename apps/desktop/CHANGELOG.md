@@ -6,6 +6,10 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+- On a Mac, Nod can update from a release whose download address names the
+  project's earlier name on GitHub. This lets a later release reach copies
+  of 0.2.0 again.
+
 ## 0.4.0 — 2026-12-05
 
 - Shared notes and teams are protected against future quantum computers.
