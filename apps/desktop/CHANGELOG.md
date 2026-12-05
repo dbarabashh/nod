@@ -6,6 +6,20 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+- Shared notes and teams are protected against future quantum computers.
+  Once everyone in a share runs this version, the keys that open it are
+  exchanged with ML-KEM as well as X25519, so notes someone copies off a
+  relay today stay closed later. Settings → Sharing shows for each person
+  and team whether it is protected yet, or whose devices Nod is waiting to
+  hear from. If you run your own relay, update it to get this.
+- When someone stops sharing with you, Nod says so and since when, and the
+  notes you already got stay on this computer. Remove takes them off the
+  list.
+- A computer restored from the recovery phrase that can't see any of your
+  other devices changes no team until you open Nod on one of them, or say
+  you lost them.
+- Built on a newer Electron, with its security fixes.
+
 ## 0.3.0 — 2026-11-16
 
 - Search a meeting's transcript: type in the find bar on the Transcript tab,
