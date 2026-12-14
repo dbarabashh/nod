@@ -369,17 +369,30 @@ function utf8Length(character: string): number {
   return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
 }
 
+function joinsNext(character: string): boolean {
+  const code = character.codePointAt(0) ?? 0;
+  return (
+    code === 0x200d ||
+    code === 0xfe0e ||
+    code === 0xfe0f ||
+    (code >= 0x0300 && code <= 0x036f)
+  );
+}
+
 function fitBytes(name: string, budget: number): string {
-  let kept = '';
+  const kept: string[] = [];
   let used = 0;
   for (const character of name) {
     used += utf8Length(character);
     if (used > budget) {
       break;
     }
-    kept += character;
+    kept.push(character);
   }
-  return kept.replace(/[\u200d\ufe0e\ufe0f\u0300-\u036f]+$/, '');
+  while (kept.length > 0 && joinsNext(kept[kept.length - 1] ?? '')) {
+    kept.pop();
+  }
+  return kept.join('');
 }
 
 // Windows refuses these device names as a file's name, whatever follows the dot.
@@ -387,6 +400,7 @@ const windowsDevice = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 
 export function markdownFileName(meeting: Meeting): string {
   const cleaned = meetingName(meeting)
+    // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ');
   const name = fitBytes(cleaned, fileNameBytes).replace(/^[\s.]+|[\s.]+$/g, '');

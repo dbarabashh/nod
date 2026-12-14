@@ -1343,9 +1343,9 @@ export function createSharingSession(options: {
             // vault or a write limit passes, so the stop is said later.
             if (failure instanceof WritesRefused) {
               notSaid = true;
-            } else if (
-              !(failure instanceof RequestRefused && failure.status === 400)
-            ) {
+            } else if (!(
+              failure instanceof RequestRefused && failure.status === 400
+            )) {
               throw failure;
             }
           }
