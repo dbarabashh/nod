@@ -13,7 +13,7 @@ import {
 } from './api.ts';
 import { LevelBars } from './components/level-bars.tsx';
 import { NodMark } from './components/nod-mark.tsx';
-import { finishedShare, timeLeft } from './lib/time-left.ts';
+import { finishedShare, shortTimeLeft, timeLeft } from './lib/time-left.ts';
 import {
   useLoadedRecording,
   useLongestTranscriptLeft,
@@ -93,20 +93,24 @@ function FinishingProgress() {
     mostLeft === 0 ? 0 : Math.round(finishedShare(left, mostLeft) * 100);
   const text = `Finishing the transcript: ${timeLeft(left)} of audio left`;
   return (
-    <div
-      className="recording-widget__progress"
-      role="progressbar"
-      aria-label="Finishing the transcript"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent}
-      aria-valuetext={text}
-      title={text}
-    >
-      <span
-        className="recording-widget__progress-fill"
-        style={{ blockSize: `${percent}%` }}
-      />
+    <div className="recording-widget__finishing" title={text}>
+      <div
+        className="recording-widget__progress"
+        role="progressbar"
+        aria-label="Finishing the transcript"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={text}
+      >
+        <span
+          className="recording-widget__progress-fill"
+          style={{ blockSize: `${percent}%` }}
+        />
+      </div>
+      <span className="recording-widget__left" aria-hidden>
+        {shortTimeLeft(left)}
+      </span>
     </div>
   );
 }

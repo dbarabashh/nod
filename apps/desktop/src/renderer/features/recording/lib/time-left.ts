@@ -9,6 +9,11 @@ export function timeLeft(ms: number): string {
   return minutes === 1 ? 'about a minute' : `about ${minutes} minutes`;
 }
 
+export function shortTimeLeft(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  return minutes < 1 ? '<1m' : `${minutes}m`;
+}
+
 export function finishedShare(leftMs: number, mostLeftMs: number): number {
   if (mostLeftMs <= 0) {
     return 1;
