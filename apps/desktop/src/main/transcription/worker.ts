@@ -120,13 +120,16 @@ function watchBacklog() {
   backlogTimer ??= setInterval(reportBacklog, backlogEveryMs);
 }
 
+const gpu: SpeechGpu = process.argv.includes('--gpu=vulkan')
+  ? 'vulkan'
+  : 'default';
+
 async function loadEngine(
   kind: SpeechEngine,
-  gpu: SpeechGpu,
   modelPath: string,
   vadPath: string,
 ): Promise<void> {
-  const key = `${kind}:${gpu}:${modelPath}`;
+  const key = `${kind}:${modelPath}`;
   if (engine?.key === key) {
     return;
   }
@@ -339,12 +342,7 @@ function handle(request: WorkerRequest) {
       );
       watchBacklog();
       void transcription(() =>
-        loadEngine(
-          request.engine,
-          request.gpu,
-          request.modelPath,
-          request.vadPath,
-        ),
+        loadEngine(request.engine, request.modelPath, request.vadPath),
       ).catch((error: unknown) =>
         post(
           trouble(

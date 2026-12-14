@@ -592,7 +592,8 @@ app.whenReady().then(async () => {
       }
     },
   });
-  void appState.read().then(applySuggestionSettings);
+  const startState = appState.read();
+  void startState.then(applySuggestionSettings);
   const modelsChanged = broadcastModels();
   const models = createModelManager({
     catalog: modelCatalog,
@@ -612,10 +613,10 @@ app.whenReady().then(async () => {
   });
   registerModelsIpc(appUrl, models);
   const transcriber = createTranscriber({
-    fork: () => forkWorker(path.join(__dirname, 'transcriber.cjs')),
+    fork: (gpu) => forkWorker(path.join(__dirname, 'transcriber.cjs'), gpu),
     gpu: speechGpu(
       process.platform,
-      (await appState.read()).speechGpuFailedIn,
+      (await startState).speechGpuFailedIn,
       app.getVersion(),
     ),
     onGpuFailed: () => {

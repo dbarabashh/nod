@@ -41,7 +41,7 @@ type Pending = {
 };
 
 export function createTranscriber(options: {
-  fork: () => WorkerProcess;
+  fork: (gpu: SpeechGpu) => WorkerProcess;
   gpu: SpeechGpu;
   onGpuFailed: () => void;
   onLines: (meetingId: string, lines: TranscriptLine[]) => void;
@@ -55,7 +55,6 @@ export function createTranscriber(options: {
 }): Transcriber {
   const { fork, onGpuFailed, onLines, onBacklog, onFailure } = options;
   let gpu = options.gpu;
-  let workerGpu = gpu;
   const behind = new Set<string>();
   let worker: WorkerProcess | null = null;
   let listening: { meetingId: string; segment: number } | null = null;
@@ -66,27 +65,26 @@ export function createTranscriber(options: {
   let nextRequest = 1;
   const pending = new Map<number, Pending>();
 
+  // whisper.node loads one build per process, so leaving the GPU takes a new
+  // worker; the session restarts transcription when this one exits. Only a
+  // crash is remembered: a model that won't load may be a damaged file, which
+  // the user fixes by downloading it again.
+  function leaveGpu(remember: boolean): boolean {
+    if (gpu === 'default') {
+      return false;
+    }
+    gpu = 'default';
+    if (remember) {
+      onGpuFailed();
+    }
+    return true;
+  }
+
   function spawn(): WorkerProcess {
     if (worker) {
       return worker;
     }
-    const child = fork();
-    const childGpu = gpu;
-    workerGpu = childGpu;
-    // whisper.node loads one build per process, so leaving the GPU takes a
-    // new worker; the session restarts transcription when this one exits.
-    // Only a crash is remembered: a model that won't load may be a damaged
-    // file, which the user fixes by downloading it again.
-    const leaveGpu = (remember: boolean) => {
-      if (childGpu === 'default' || gpu === 'default') {
-        return false;
-      }
-      gpu = 'default';
-      if (remember) {
-        onGpuFailed();
-      }
-      return true;
-    };
+    const child = fork(gpu);
     child.onMessage((event) => {
       if (event.type === 'lines') {
         onLines(event.meetingId, event.lines);
@@ -168,7 +166,6 @@ export function createTranscriber(options: {
         meetingId,
         segment,
         offsetMs,
-        gpu: workerGpu,
         ...setup,
       });
       for (const { speaker, samples } of early) {

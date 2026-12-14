@@ -40,7 +40,7 @@ describe('parseAppState', () => {
   });
 
   it('ignores a damaged GPU failure version', () => {
-    for (const value of [42, true, '', '0.4.2/../x', 'v'.repeat(33)]) {
+    for (const value of [42, true, '', '0.4.2/../x', 'v0.4.2', '0.4', '...']) {
       assert.deepEqual(parseAppState({ speechGpuFailedIn: value }), fresh);
     }
   });

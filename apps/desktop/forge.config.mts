@@ -177,17 +177,17 @@ async function signDmg(dmg: string, identity: string, credentials?: Notary) {
 // Linux speech runs on the Vulkan build (src/main/transcription/gpu.ts), and
 // whisper.node drops to the default build where libvulkan is missing, so both
 // ship.
-const nativeModules = [
+const nativeModules: Array<{
+  name: string;
+  binary: string;
+  linuxVariants?: string[];
+}> = [
   {
     name: '@fugood/whisper.node',
     binary: '@fugood/node-whisper',
     linuxVariants: ['vulkan'],
   },
-  {
-    name: '@fugood/llama.node',
-    binary: '@fugood/node-llama',
-    linuxVariants: [],
-  },
+  { name: '@fugood/llama.node', binary: '@fugood/node-llama' },
 ];
 
 // The Vite plugin ships only its bundles, so the speech and summary addons it
@@ -210,7 +210,7 @@ async function copyNativeModules(
       filter: (file) => !file.endsWith('.ts') && !file.endsWith('.mjs'),
     });
     const platformBinary = `${binary}-${platform}-${arch}`;
-    const variants = platform === 'linux' ? linuxVariants : [];
+    const variants = platform === 'linux' ? (linuxVariants ?? []) : [];
     for (const shipped of [
       platformBinary,
       ...variants.map((variant) => `${platformBinary}-${variant}`),

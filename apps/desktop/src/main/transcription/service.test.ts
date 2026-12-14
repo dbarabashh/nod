@@ -4,6 +4,7 @@ import type { SpeechGpu, WorkerEvent, WorkerRequest } from './protocol.ts';
 import { createTranscriber, type WorkerProcess } from './service.ts';
 
 type FakeWorker = {
+  gpu: SpeechGpu;
   requests: WorkerRequest[];
   killed: boolean;
   emit: (event: WorkerEvent) => void;
@@ -14,10 +15,11 @@ function harness(gpu: SpeechGpu) {
   const workers: FakeWorker[] = [];
   const failures: string[] = [];
   let gpuFailures = 0;
-  const fork = (): WorkerProcess => {
+  const fork = (workerGpu: SpeechGpu): WorkerProcess => {
     let message: (event: WorkerEvent) => void = () => {};
     let exit: () => void = () => {};
     const fake: FakeWorker = {
+      gpu: workerGpu,
       requests: [],
       killed: false,
       emit: (event) => message(event),
@@ -64,11 +66,6 @@ function harness(gpu: SpeechGpu) {
   };
 }
 
-function gpuOf(worker: FakeWorker | undefined): string | undefined {
-  const start = worker?.requests.find((request) => request.type === 'start');
-  return start?.type === 'start' ? start.gpu : undefined;
-}
-
 function unloadable(segment: number): WorkerEvent {
   return {
     type: 'trouble',
@@ -83,7 +80,7 @@ describe('createTranscriber on the GPU', () => {
   it('starts the worker on the build it was given', () => {
     const run = harness('vulkan');
     run.start();
-    assert.equal(gpuOf(run.workers[0]), 'vulkan');
+    assert.equal(run.workers[0]?.gpu, 'vulkan');
   });
 
   it('moves to the CPU build when the model will not load on the GPU, without remembering it', () => {
@@ -99,7 +96,7 @@ describe('createTranscriber on the GPU', () => {
     assert.equal(run.gpuFailures(), 0);
     run.start();
     assert.equal(run.workers.length, 2);
-    assert.equal(gpuOf(run.workers[1]), 'default');
+    assert.equal(run.workers[1]?.gpu, 'default');
   });
 
   it('remembers a crash while transcribing and restarts on the CPU build', () => {
@@ -111,7 +108,7 @@ describe('createTranscriber on the GPU', () => {
       'm1 crashed Transcription stopped unexpectedly true',
     ]);
     run.start();
-    assert.equal(gpuOf(run.workers[1]), 'default');
+    assert.equal(run.workers[1]?.gpu, 'default');
     run.workers[1]?.exit();
     assert.equal(run.gpuFailures(), 1);
   });
@@ -129,7 +126,23 @@ describe('createTranscriber on the GPU', () => {
     run.workers[0]?.exit();
     assert.equal(run.gpuFailures(), 0);
     run.start();
-    assert.equal(gpuOf(run.workers[1]), 'vulkan');
+    assert.equal(run.workers[1]?.gpu, 'vulkan');
+  });
+
+  it('reports a model that fails while a stopped meeting finishes, without leaving the GPU', async () => {
+    const run = harness('vulkan');
+    run.start();
+    const flushed = run.transcriber.flush();
+    run.workers[0]?.emit(unloadable(1));
+    assert.equal(run.workers[0]?.killed, false);
+    assert.deepEqual(run.failures, ['m1 unloadable no device false']);
+    const flush = run.workers[0]?.requests.find((r) => r.type === 'flush');
+    if (flush?.type === 'flush') {
+      run.workers[0]?.emit({ type: 'flushed', requestId: flush.requestId });
+    }
+    await flushed;
+    run.start();
+    assert.equal(run.workers.length, 1);
   });
 
   it('reports a model that will not load on the CPU build to the user', () => {

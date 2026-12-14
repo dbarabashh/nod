@@ -12,7 +12,6 @@ export type WorkerRequest =
       segment: number;
       offsetMs: number;
       engine: SpeechEngine;
-      gpu: SpeechGpu;
       modelPath: string;
       vadPath: string;
     }

@@ -1,9 +1,9 @@
 import { utilityProcess } from 'electron';
-import type { WorkerEvent } from './protocol.ts';
+import type { SpeechGpu } from './protocol.ts';
 import type { WorkerProcess } from './service.ts';
 
-export function forkWorker(workerPath: string): WorkerProcess {
-  const child = utilityProcess.fork(workerPath, [], {
+export function forkWorker(workerPath: string, gpu: SpeechGpu): WorkerProcess {
+  const child = utilityProcess.fork(workerPath, [`--gpu=${gpu}`], {
     serviceName: 'Transcription',
   });
   return {
@@ -12,10 +12,10 @@ export function forkWorker(workerPath: string): WorkerProcess {
       child.kill();
     },
     onMessage: (listener) => {
-      child.on('message', (event: WorkerEvent) => listener(event));
+      child.on('message', listener);
     },
     onExit: (listener) => {
-      child.on('exit', () => listener());
+      child.on('exit', listener);
     },
   };
 }

@@ -1,4 +1,5 @@
 import type { AppState, ChosenModels } from '../../shared/ipc.ts';
+import { isVersion } from '../updates/version.ts';
 
 export const defaultAppState: AppState = {
   onboardingCompleted: false,
@@ -23,9 +24,7 @@ function modelId(raw: unknown, kind: keyof ChosenModels): string | null {
 }
 
 function appVersion(raw: unknown): string | null {
-  return typeof raw === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(raw)
-    ? raw
-    : null;
+  return typeof raw === 'string' && isVersion(raw) ? raw : null;
 }
 
 export function parseAppState(raw: unknown): AppState {
