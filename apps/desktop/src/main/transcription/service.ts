@@ -6,6 +6,7 @@ import {
   type WorkerEvent,
   type WorkerRequest,
 } from './protocol.ts';
+import { createSpeechFirst, Preempted } from './speech-first.ts';
 
 const maxEarlySamples = 10 * sampleRate;
 
@@ -64,6 +65,13 @@ export function createTranscriber(options: {
   let earlySamples = 0;
   let nextRequest = 1;
   const pending = new Map<number, Pending>();
+  const turns = createSpeechFirst();
+
+  function speechSettled() {
+    if (listening === null && finishing.size === 0) {
+      turns.speechEnded();
+    }
+  }
 
   // whisper.node loads one build per process, so leaving the GPU takes a new
   // worker; the session restarts transcription when this one exits. Only a
@@ -151,6 +159,44 @@ export function createTranscriber(options: {
     });
   }
 
+  // A summary gets a process of its own, because stopping it is the only way
+  // to interrupt llama.node while it reads a long transcript.
+  function summarizeOnce(
+    request: { modelPath: string; contextTokens: number; transcript: string },
+    onStop: (stop: () => void) => void,
+  ): Promise<{ summary: string; title: string }> {
+    return new Promise((resolve, reject) => {
+      const child = fork('default');
+      let stopped = false;
+      let settled = false;
+      onStop(() => {
+        stopped = true;
+        child.kill();
+      });
+      child.onMessage((event) => {
+        if (event.type === 'summary') {
+          settled = true;
+          resolve({ summary: event.text, title: event.title });
+          child.kill();
+        } else if (event.type === 'failed') {
+          settled = true;
+          reject(new Error(event.message));
+          child.kill();
+        }
+      });
+      child.onExit(() => {
+        if (!settled) {
+          reject(
+            stopped
+              ? new Preempted()
+              : new Error('Summary stopped unexpectedly'),
+          );
+        }
+      });
+      child.post({ type: 'summarize', requestId: 0, ...request });
+    });
+  }
+
   function forgetEarly() {
     early = [];
     earlySamples = 0;
@@ -158,6 +204,7 @@ export function createTranscriber(options: {
 
   return {
     start: (meetingId, offsetMs, setup) => {
+      turns.speechStarted();
       const child = spawn();
       segments += 1;
       const segment = segments;
@@ -187,6 +234,7 @@ export function createTranscriber(options: {
     flush: async () => {
       forgetEarly();
       if (listening === null || !worker) {
+        speechSettled();
         return;
       }
       const { segment } = listening;
@@ -199,20 +247,12 @@ export function createTranscriber(options: {
         }
       } finally {
         finishing.delete(segment);
+        speechSettled();
       }
     },
-    summarize: async (modelPath, contextTokens, transcript) => {
-      const event = await ask((requestId) => ({
-        type: 'summarize',
-        requestId,
-        modelPath,
-        contextTokens,
-        transcript,
-      }));
-      if (event.type !== 'summary') {
-        throw new Error(event.type === 'failed' ? event.message : 'No summary');
-      }
-      return { summary: event.text, title: event.title };
-    },
+    summarize: (modelPath, contextTokens, transcript) =>
+      turns.run((onStop) =>
+        summarizeOnce({ modelPath, contextTokens, transcript }, onStop),
+      ),
   };
 }

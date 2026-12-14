@@ -72,8 +72,7 @@ function serial() {
   };
 }
 
-// Summaries share the queue with transcription: a summary model loaded next
-// to a live meeting's speech model can run out of memory or fall behind.
+// The drains of a meeting's two speakers share one engine, so they take turns.
 const transcription = serial();
 
 function post(event: WorkerEvent) {
