@@ -1,5 +1,10 @@
 import type { WebContents } from 'electron';
-import { meetingText } from '@nod/core/meetings';
+import {
+  markdownFileName,
+  meetingMarkdown,
+  meetingStartedAt,
+  meetingText,
+} from '@nod/core/meetings';
 import {
   IpcChannel,
   IpcEvent,
@@ -79,6 +84,11 @@ function isOffset(value: unknown): value is number {
   );
 }
 
+const startedAtFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
 export function registerRecordingIpc(options: {
   appUrl: string;
   recorder: Recorder;
@@ -88,6 +98,7 @@ export function registerRecordingIpc(options: {
   sendLevel: (level: number) => void;
   dragWidget: (phase: WidgetDragPhase, dx: number, dy: number) => void;
   copyText: (text: string) => void;
+  saveText: (fileName: string, text: string) => Promise<boolean>;
   capture: CapturePage<WebContents>;
   backlog: () => TranscriptBacklog[];
 }): void {
@@ -100,6 +111,7 @@ export function registerRecordingIpc(options: {
     sendLevel,
     dragWidget,
     copyText,
+    saveText,
     capture,
     backlog,
   } = options;
@@ -117,6 +129,17 @@ export function registerRecordingIpc(options: {
       throw new Error('There is nothing to copy yet');
     }
     copyText(text);
+  });
+  handleFromApp(appUrl, IpcChannel.saveMeetingMarkdown, (id) => {
+    const meeting = recorder.transcriptOf(meetingId(id));
+    if (!meeting) {
+      throw new Error('Unknown meeting');
+    }
+    if (!meeting.summary && meeting.transcript.length === 0) {
+      throw new Error('There is nothing to save yet');
+    }
+    const when = startedAtFormat.format(meetingStartedAt(meeting));
+    return saveText(markdownFileName(meeting), meetingMarkdown(meeting, when));
   });
   handleFromApp(appUrl, IpcChannel.getRecording, recorder.state);
   handleFromApp(appUrl, IpcChannel.getTranscriptBacklog, backlog);

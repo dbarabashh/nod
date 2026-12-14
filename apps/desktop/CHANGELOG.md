@@ -13,6 +13,8 @@ publishes that section as the release notes.
   transcript is finished, the meeting shows how much audio is left, and
   quitting in the meantime asks first. While a meeting records, it also says
   when its transcript has fallen more than a minute behind.
+- A meeting can be saved as a Markdown file, with its title, date, summary
+  and transcript: Download .md, next to Copy transcript.
 
 ## 0.4.1 — 2026-12-05
 

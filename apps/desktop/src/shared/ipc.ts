@@ -363,6 +363,7 @@ export const IpcChannel = {
   listMeetings: 'meetings:list',
   getMeeting: 'meetings:get',
   copyMeeting: 'meetings:copy',
+  saveMeetingMarkdown: 'meetings:save-markdown',
   deleteMeeting: 'meetings:delete',
   deleteMeetings: 'meetings:delete-many',
   renameMeeting: 'meetings:rename',
@@ -456,6 +457,7 @@ export type AppApi = {
   listMeetings: () => Promise<MeetingSummary[]>;
   getMeeting: (id: string) => Promise<MeetingDetail>;
   copyMeeting: (id: string, part: MeetingPart) => Promise<void>;
+  saveMeetingMarkdown: (id: string) => Promise<boolean>;
   deleteMeeting: (id: string) => Promise<void>;
   deleteMeetings: (ids: string[]) => Promise<MeetingsDeleteResult>;
   renameMeeting: (id: string, title: string) => Promise<void>;

@@ -77,6 +77,8 @@ const api: AppApi = {
   removeFolder: (name) => ipcRenderer.invoke(IpcChannel.removeFolder, name),
   copyMeeting: (id, part) =>
     ipcRenderer.invoke(IpcChannel.copyMeeting, id, part),
+  saveMeetingMarkdown: (id) =>
+    clicked(() => ipcRenderer.invoke(IpcChannel.saveMeetingMarkdown, id)),
   sendRecordingAudio: (speaker, samples) =>
     ipcRenderer.send(IpcChannel.sendRecordingAudio, speaker, samples),
   getRecording: () => ipcRenderer.invoke(IpcChannel.getRecording),

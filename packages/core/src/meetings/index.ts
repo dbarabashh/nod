@@ -6,6 +6,8 @@ export {
   editTranscriptLine,
   extendMeeting,
   finishMeeting,
+  markdownFileName,
+  meetingMarkdown,
   meetingName,
   meetingStartedAt,
   meetingText,

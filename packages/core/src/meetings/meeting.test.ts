@@ -8,6 +8,8 @@ import {
   editTranscriptLine,
   extendMeeting,
   finishMeeting,
+  markdownFileName,
+  meetingMarkdown,
   meetingName,
   meetingStartedAt,
   meetingText,
@@ -21,6 +23,112 @@ import {
   startMeeting,
   transcriptText,
 } from './meeting.ts';
+
+describe('a meeting as a Markdown file', () => {
+  const transcribed = () => {
+    let meeting = startMeeting('m1', 'Relay rollout', 0);
+    meeting = extendMeeting(meeting, 1_250_000);
+    return appendTranscript(meeting, [
+      {
+        id: 'a',
+        speaker: 'others',
+        startMs: 1_000,
+        endMs: 3_000,
+        text: 'Shall we start?',
+      },
+      { id: 'b', speaker: 'me', startMs: 65_000, endMs: 66_000, text: 'Yes.' },
+    ]);
+  };
+
+  it('writes the title, date, summary and transcript', () => {
+    const meeting = setSummary(
+      transcribed(),
+      '## Decisions\n- Ship Friday\n\n```sh\n# not a heading\n```\n',
+      null,
+    );
+    assert.equal(
+      meetingMarkdown(meeting, 'Dec 14, 2026, 12:30 PM'),
+      '# Relay rollout\n\nDec 14, 2026, 12:30 PM · 21 min\n\n## Summary\n\n### Decisions\n- Ship Friday\n\n```sh\n# not a heading\n```\n\n## Transcript\n\n**Others** 0:01\n\nShall we start?\n\n**Me** 1:05\n\nYes.\n',
+    );
+  });
+
+  it('leaves out the summary when there is none', () => {
+    assert.equal(
+      meetingMarkdown(transcribed(), 'Today'),
+      '# Relay rollout\n\nToday · 21 min\n\n## Transcript\n\n**Others** 0:01\n\nShall we start?\n\n**Me** 1:05\n\nYes.\n',
+    );
+  });
+
+  it('names the file after the meeting, without characters a file system refuses', () => {
+    assert.equal(
+      markdownFileName(
+        renameMeeting(transcribed(), 'Q3: plan/budget? <draft>'),
+      ),
+      'Q3 plan budget draft.md',
+    );
+    assert.equal(
+      markdownFileName(renameMeeting(transcribed(), '...')),
+      'Meeting.md',
+    );
+  });
+
+  it('keeps what was said from turning into Markdown structure', () => {
+    let meeting = renameMeeting(
+      startMeeting('m2', 'x', 0),
+      'Plan *v2* #launch',
+    );
+    meeting = appendTranscript(meeting, [
+      {
+        id: 'a',
+        speaker: 'me',
+        startMs: 0,
+        endMs: 1_000,
+        text: '# not a heading',
+      },
+      { id: 'b', speaker: 'me', startMs: 2_000, endMs: 3_000, text: '---' },
+      {
+        id: 'c',
+        speaker: 'me',
+        startMs: 4_000,
+        endMs: 5_000,
+        text: '1. not a list',
+      },
+      {
+        id: 'd',
+        speaker: 'me',
+        startMs: 6_000,
+        endMs: 7_000,
+        text: 'it was *really* 2.5x',
+      },
+    ]);
+    assert.equal(
+      meetingMarkdown(meeting, 'Today'),
+      '# Plan \\*v2\\* \\#launch\n\nToday · 1 min\n\n## Transcript\n\n**Me** 0:00\n\n\\# not a heading\n\n**Me** 0:02\n\n\\---\n\n**Me** 0:04\n\n1\\. not a list\n\n**Me** 0:06\n\nit was \\*really\\* 2.5x\n',
+    );
+  });
+
+  it('keeps a long name within what file systems allow, in bytes', () => {
+    const named = (title: string) =>
+      markdownFileName(renameMeeting(transcribed(), title));
+    assert.equal(named('会'.repeat(80)), `${'会'.repeat(66)}.md`);
+    assert.equal(named('😀'.repeat(80)), `${'😀'.repeat(50)}.md`);
+    assert.equal(
+      named(`${'会'.repeat(64)}👩\u200d💻`),
+      `${'会'.repeat(64)}👩.md`,
+    );
+  });
+
+  it('renames a meeting called like a Windows device', () => {
+    assert.equal(
+      markdownFileName(renameMeeting(transcribed(), 'aux')),
+      'Meeting aux.md',
+    );
+    assert.equal(
+      markdownFileName(renameMeeting(transcribed(), 'Com1.notes')),
+      'Meeting Com1.notes.md',
+    );
+  });
+});
 
 describe('recording a meeting', () => {
   it('counts only the time spent recording across resumed segments', () => {

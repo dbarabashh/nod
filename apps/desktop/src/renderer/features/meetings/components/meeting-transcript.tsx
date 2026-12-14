@@ -17,6 +17,7 @@ import {
 } from '../api.ts';
 import type { MeetingStatus } from '../types.ts';
 import { CopyButton } from './copy-button.tsx';
+import { SaveMarkdownButton } from './save-markdown-button.tsx';
 import { TranscriptLine } from './transcript-line.tsx';
 import { TranscriptSearch } from './transcript-search.tsx';
 
@@ -157,6 +158,7 @@ export function MeetingTranscript({
                         list={transcriptList}
                       />
                       <CopyButton meetingId={meetingId} part="transcript" />
+                      <SaveMarkdownButton meetingId={meetingId} />
                     </div>
                     <ol
                       ref={transcriptList}

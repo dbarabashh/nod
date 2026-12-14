@@ -11,6 +11,7 @@ import {
 } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -642,6 +643,27 @@ app.whenReady().then(async () => {
     },
     dragWidget: createWidgetDrag(() => widget),
     copyText: (text) => clipboard.writeText(text),
+    saveText: async (fileName, text) => {
+      const options = {
+        title: 'Save the meeting as Markdown',
+        defaultPath: path.join(app.getPath('documents'), fileName),
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      };
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) {
+        return false;
+      }
+      const named = /\.(md|markdown)$/i.test(result.filePath);
+      // GTK's dialog adds no extension and checked only the name as typed, so
+      // a name it didn't ask about must not replace a file already there.
+      await writeFile(named ? result.filePath : `${result.filePath}.md`, text, {
+        encoding: 'utf8',
+        flag: named ? 'w' : 'wx',
+      });
+      return true;
+    },
     capture: capturePage,
     backlog: backlog.list,
   });
