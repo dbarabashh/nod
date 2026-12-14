@@ -70,6 +70,7 @@ function setup(overrides: Partial<UpdaterOptions> = {}) {
   const timers: Array<{ ms: number; run: () => void }> = [];
   const staged: Manifest[] = [];
   let recording = false;
+  let transcribing = false;
   let channel: 'stable' | 'test' = 'stable';
   let releases: unknown = [];
   let paused = false;
@@ -101,6 +102,7 @@ function setup(overrides: Partial<UpdaterOptions> = {}) {
     channel: async () => channel,
     automatic: async () => true,
     recording: () => recording,
+    transcribing: () => transcribing,
     now: () => 1000,
     every: (ms, run) => {
       timers.push({ ms, run });
@@ -123,6 +125,9 @@ function setup(overrides: Partial<UpdaterOptions> = {}) {
     staged,
     record: (on: boolean) => {
       recording = on;
+    },
+    transcribe: (on: boolean) => {
+      transcribing = on;
     },
     useTestChannel: (list: unknown) => {
       channel = 'test';
@@ -457,6 +462,18 @@ describe('createUpdater', () => {
     assert.throws(() => updater.install(), /Stop recording first/);
     assert.equal(fake.installs(), 0);
     record(false);
+    updater.install();
+    assert.equal(fake.installs(), 1);
+  });
+
+  it('refuses to restart into the update while a stopped meeting is still transcribed', async () => {
+    const { updater, fake, transcribe } = setup();
+    await checkAndStage(updater);
+    fake.send({ kind: 'downloaded' });
+    transcribe(true);
+    assert.throws(() => updater.install(), /still writing/);
+    assert.equal(fake.installs(), 0);
+    transcribe(false);
     updater.install();
     assert.equal(fake.installs(), 1);
   });

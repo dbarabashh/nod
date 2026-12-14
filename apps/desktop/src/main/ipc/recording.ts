@@ -1,11 +1,17 @@
 import type { WebContents } from 'electron';
-import { meetingText } from '@nod/core/meetings';
+import {
+  markdownFileName,
+  meetingMarkdown,
+  meetingStartedAt,
+  meetingText,
+} from '@nod/core/meetings';
 import {
   IpcChannel,
   IpcEvent,
   pcmSampleRate,
   type MeetingPart,
   type Speaker,
+  type TranscriptBacklog,
   type WidgetDragPhase,
 } from '../../shared/ipc.ts';
 import { createAudioBudget } from '../meetings/audio-budget.ts';
@@ -78,6 +84,11 @@ function isOffset(value: unknown): value is number {
   );
 }
 
+const startedAtFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
 export function registerRecordingIpc(options: {
   appUrl: string;
   recorder: Recorder;
@@ -87,7 +98,9 @@ export function registerRecordingIpc(options: {
   sendLevel: (level: number) => void;
   dragWidget: (phase: WidgetDragPhase, dx: number, dy: number) => void;
   copyText: (text: string) => void;
+  saveText: (fileName: string, text: string) => Promise<boolean>;
   capture: CapturePage<WebContents>;
+  backlog: () => TranscriptBacklog[];
 }): void {
   const {
     appUrl,
@@ -98,7 +111,9 @@ export function registerRecordingIpc(options: {
     sendLevel,
     dragWidget,
     copyText,
+    saveText,
     capture,
+    backlog,
   } = options;
   handleFromApp(appUrl, IpcChannel.listMeetings, recorder.list);
   handleFromApp(appUrl, IpcChannel.getMeeting, (id) =>
@@ -115,7 +130,19 @@ export function registerRecordingIpc(options: {
     }
     copyText(text);
   });
+  handleFromApp(appUrl, IpcChannel.saveMeetingMarkdown, (id) => {
+    const meeting = recorder.transcriptOf(meetingId(id));
+    if (!meeting) {
+      throw new Error('Unknown meeting');
+    }
+    if (!meeting.summary && meeting.transcript.length === 0) {
+      throw new Error('There is nothing to save yet');
+    }
+    const when = startedAtFormat.format(meetingStartedAt(meeting));
+    return saveText(markdownFileName(meeting), meetingMarkdown(meeting, when));
+  });
   handleFromApp(appUrl, IpcChannel.getRecording, recorder.state);
+  handleFromApp(appUrl, IpcChannel.getTranscriptBacklog, backlog);
   // The page that starts or resumes a recording is the one capturing it.
   const capturedBy = async (page: WebContents, begin: () => Promise<void>) => {
     const undo = capture.claim(page);
@@ -230,6 +257,10 @@ export function registerRecordingIpc(options: {
       transcriber.audio(speaker, samples);
     }
   });
+}
+
+export function broadcastBacklog(backlog: TranscriptBacklog[]): void {
+  broadcast(IpcEvent.onTranscriptBacklog, backlog);
 }
 
 export function broadcastRecording(recorder: Recorder): void {

@@ -105,7 +105,7 @@ describe('draining speech from a stream', () => {
     assert.equal(failing.samples, 0);
   });
 
-  it('hands over each line as soon as it is transcribed, keeping them if a later one fails', async () => {
+  it('hands over each line as soon as it is transcribed, and goes on past a chunk that fails', async () => {
     const buffer = emptyBuffer(0);
     append(buffer, tenSeconds());
     const kept: string[] = [];
@@ -114,13 +114,14 @@ describe('draining speech from a stream', () => {
       detectSpeech: async () => [
         { startMs: 1_000, endMs: 2_000 },
         { startMs: 5_000, endMs: 6_000 },
+        { startMs: 8_000, endMs: 9_000 },
       ],
       transcribe: async () => {
         calls += 1;
         if (calls === 2) {
           throw new Error('out of memory');
         }
-        return 'first words';
+        return calls === 1 ? 'first words' : 'third words';
       },
     };
 
@@ -138,6 +139,27 @@ describe('draining speech from a stream', () => {
       }),
       /out of memory/,
     );
-    assert.deepEqual(kept, ['first words']);
+    assert.deepEqual(kept, ['first words', 'third words']);
+    assert.equal(buffer.samples, 16_000);
+  });
+
+  it('drops the whole buffer when a line can’t be handed over, so none comes twice', async () => {
+    const buffer = emptyBuffer(0);
+    append(buffer, tenSeconds());
+    const { speech } = engine([{ startMs: 1_000, endMs: 2_000 }]);
+    await assert.rejects(
+      drainSpeech({
+        buffer,
+        speaker: 'me',
+        engine: speech,
+        final: false,
+        newId: () => 'line',
+        onLine: async () => {
+          throw new Error('disk full');
+        },
+      }),
+      /disk full/,
+    );
+    assert.equal(buffer.samples, 0);
   });
 });

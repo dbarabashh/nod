@@ -1,0 +1,25 @@
+diff --git a/dist/cjs/fullfat_base64.cjs b/dist/cjs/fullfat_base64.cjs
+index c378c04b5c7385d4fae81fff8588f5c2af2c0ec9..0f1026dcdcdcb47cb9a33cfe960fc5db777a8a48 100644
+--- a/dist/cjs/fullfat_base64.cjs
++++ b/dist/cjs/fullfat_base64.cjs
+@@ -2954,7 +2954,7 @@ var automergeWasmBase64 = "AGFzbQEAAAAB+wiNAWAAAGAAAX9gAAFvYAF/AGABfwF/YAF/An9/Y
+ 
+ // mjs/wasm_bindgen_output/web/index.js
+ var wasmBlob = Uint8Array.from(atob(automergeWasmBase64), (c) => c.charCodeAt(0));
+-initSync(wasmBlob);
++initSync({ module: wasmBlob });
+ 
+ // mjs/implementation.js
+ var implementation_exports = {};
+diff --git a/dist/mjs/wasm_bindgen_output/web/index.js b/dist/mjs/wasm_bindgen_output/web/index.js
+index d69d43c4a16c3b827cc22be2ba52aa3d5e41cc7c..a9cdc082136314212e59f14e9a059382ddd520c4 100644
+--- a/dist/mjs/wasm_bindgen_output/web/index.js
++++ b/dist/mjs/wasm_bindgen_output/web/index.js
+@@ -2,6 +2,6 @@
+     import { automergeWasmBase64 } from "./automerge_wasm_bg_base64.js";
+     import { initSync } from "./automerge_wasm.js";
+     const wasmBlob = Uint8Array.from(atob(automergeWasmBase64), c => c.charCodeAt(0));
+-    initSync(wasmBlob);
++    initSync({ module: wasmBlob });
+     export * from "./automerge_wasm.js";
+     

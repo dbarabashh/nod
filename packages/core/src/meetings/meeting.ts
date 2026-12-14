@@ -314,6 +314,89 @@ export function meetingText(meeting: Meeting, part: MeetingPart): string {
     .join('\n');
 }
 
+function escapeInline(text: string): string {
+  return text.replace(/[\\`*_[\]<>#|~]/g, (match) => `\\${match}`);
+}
+
+function escapeBlockStart(text: string): string {
+  if (/^(#{1,6}(\s|$)|[-+*>](\s|$)|[-=_*]{3,}\s*$)/.test(text)) {
+    return `\\${text}`;
+  }
+  return text.replace(/^(\d+)([.)])(\s|$)/, '$1\\$2$3');
+}
+
+function demoteHeadings(markdown: string): string {
+  let fenced = false;
+  return markdown
+    .split('\n')
+    .map((line) => {
+      if (/^\s{0,3}(```|~~~)/.test(line)) {
+        fenced = !fenced;
+        return line;
+      }
+      return fenced ? line : line.replace(/^(#{1,5})([ \t])/, '#$1$2');
+    })
+    .join('\n');
+}
+
+export function meetingMarkdown(meeting: Meeting, when: string): string {
+  const parts = [`# ${escapeInline(meetingName(meeting))}`];
+  if (meeting.segments.length > 0) {
+    const minutes = Math.max(1, Math.round(recordedMs(meeting) / 60_000));
+    parts.push(`${when} · ${minutes} min`);
+  }
+  if (meeting.summary) {
+    parts.push('## Summary', demoteHeadings(meeting.summary.trim()));
+  }
+  if (meeting.transcript.length > 0) {
+    parts.push(
+      '## Transcript',
+      meeting.transcript
+        .map(
+          (line) =>
+            `**${speakerLabel(line.speaker)}** ${formatOffset(line.startMs)}\n\n${escapeBlockStart(escapeInline(line.text))}`,
+        )
+        .join('\n\n'),
+    );
+  }
+  return `${parts.join('\n\n')}\n`;
+}
+
+const fileNameBytes = 200;
+
+function utf8Length(character: string): number {
+  const code = character.codePointAt(0) ?? 0;
+  return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+}
+
+function fitBytes(name: string, budget: number): string {
+  let kept = '';
+  let used = 0;
+  for (const character of name) {
+    used += utf8Length(character);
+    if (used > budget) {
+      break;
+    }
+    kept += character;
+  }
+  return kept.replace(/[\u200d\ufe0e\ufe0f\u0300-\u036f]+$/, '');
+}
+
+// Windows refuses these device names as a file's name, whatever follows the dot.
+const windowsDevice = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+
+export function markdownFileName(meeting: Meeting): string {
+  const cleaned = meetingName(meeting)
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  const name = fitBytes(cleaned, fileNameBytes).replace(/^[\s.]+|[\s.]+$/g, '');
+  if (name === '') {
+    return 'Meeting.md';
+  }
+  const device = windowsDevice.test(name.split('.')[0]?.trim() ?? '');
+  return `${device ? `Meeting ${name}` : name}.md`;
+}
+
 export function meetingStartedAt(meeting: Meeting): number {
   return meeting.segments[0]?.startedAt ?? 0;
 }

@@ -26,3 +26,9 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "patches/@automerge__automerge@*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Ink & Switch LLC"
+SPDX-License-Identifier = "MIT"

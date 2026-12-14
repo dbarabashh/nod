@@ -34,6 +34,10 @@ export function getMeeting(id: string): Promise<MeetingDetail> {
   return window.api.getMeeting(id);
 }
 
+export function saveMeetingMarkdown(id: string): Promise<boolean> {
+  return window.api.saveMeetingMarkdown(id);
+}
+
 export function copyMeeting(id: string, part: MeetingPart): Promise<void> {
   return window.api.copyMeeting(id, part);
 }

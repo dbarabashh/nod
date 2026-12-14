@@ -12,6 +12,7 @@ import { ModelsPanel } from './features/models/index.ts';
 import { OnboardingGate } from './features/onboarding/index.ts';
 import {
   MeetingRecordingActions,
+  TranscriptBacklogNote,
   RecordButton,
   SuggestMeetingsSetting,
 } from './features/recording/index.ts';
@@ -154,6 +155,12 @@ function Shell() {
             recordButton={<RecordButton />}
             meetingActions={(meeting) => (
               <MeetingRecordingActions
+                meetingId={meeting.id}
+                status={meeting.status}
+              />
+            )}
+            transcriptNote={(meeting) => (
+              <TranscriptBacklogNote
                 meetingId={meeting.id}
                 status={meeting.status}
               />

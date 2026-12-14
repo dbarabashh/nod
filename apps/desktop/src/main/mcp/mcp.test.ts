@@ -148,14 +148,14 @@ describe('MCP keys and settings', () => {
   it('keeps settings sealed, and sets aside a file written by anything else', async () => {
     let available = true;
     const keychain = {
-      available: () => available,
-      wrap: (plain: string) => Buffer.from(`sealed:${plain}`),
-      unwrap: (data: Buffer) => {
+      available: async () => available,
+      wrap: async (plain: string) => Buffer.from(`sealed:${plain}`),
+      unwrap: async (data: Buffer) => {
         const text = data.toString();
         if (!text.startsWith('sealed:')) {
           throw new Error('not ours');
         }
-        return text.slice(7);
+        return { plain: text.slice(7), stale: false };
       },
     };
     const file = join(dir(), 'mcp.bin');

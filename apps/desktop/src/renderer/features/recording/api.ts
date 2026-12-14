@@ -4,6 +4,7 @@ import type {
   ModelInfo,
   RecordingState,
   Speaker,
+  TranscriptBacklog,
   WidgetDragPhase,
 } from '../../../shared/ipc.ts';
 
@@ -19,6 +20,16 @@ export function onRecordingChanged(
 
 export function listModels(): Promise<ModelInfo[]> {
   return window.api.listModels();
+}
+
+export function getTranscriptBacklog(): Promise<TranscriptBacklog[]> {
+  return window.api.getTranscriptBacklog();
+}
+
+export function onTranscriptBacklog(
+  callback: (backlog: TranscriptBacklog[]) => void,
+): () => void {
+  return window.api.onTranscriptBacklog(callback);
 }
 
 export function startRecording(title: string): Promise<void> {

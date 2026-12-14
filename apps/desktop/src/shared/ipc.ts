@@ -97,6 +97,10 @@ export type RecordingState =
       previousMs: number;
     };
 
+// How much of a meeting's audio is still waiting to be transcribed: behind
+// while it records, and the rest of it once it has stopped.
+export type TranscriptBacklog = { meetingId: string; leftMs: number };
+
 export type SyncTransportInfo =
   | { kind: 'folder'; folder: string }
   | { kind: 'relay'; url: string };
@@ -320,6 +324,7 @@ export const IpcEvent = {
   onMeetingsChanged: 'meetings:changed',
   onRecordingChanged: 'recording:changed',
   onRecordingLevel: 'recording:level',
+  onTranscriptBacklog: 'recording:transcript-backlog',
   onSyncChanged: 'sync:changed',
   onMcpChanged: 'mcp:changed',
   onMeetingSuggestion: 'meeting-suggestion:changed',
@@ -358,6 +363,7 @@ export const IpcChannel = {
   listMeetings: 'meetings:list',
   getMeeting: 'meetings:get',
   copyMeeting: 'meetings:copy',
+  saveMeetingMarkdown: 'meetings:save-markdown',
   deleteMeeting: 'meetings:delete',
   deleteMeetings: 'meetings:delete-many',
   renameMeeting: 'meetings:rename',
@@ -370,6 +376,7 @@ export const IpcChannel = {
   editTranscriptLine: 'meetings:edit-line',
   sendRecordingAudio: 'recording:send-audio',
   getRecording: 'recording:get',
+  getTranscriptBacklog: 'recording:get-transcript-backlog',
   startRecording: 'recording:start',
   resumeRecording: 'recording:resume',
   pauseRecording: 'recording:pause',
@@ -450,6 +457,7 @@ export type AppApi = {
   listMeetings: () => Promise<MeetingSummary[]>;
   getMeeting: (id: string) => Promise<MeetingDetail>;
   copyMeeting: (id: string, part: MeetingPart) => Promise<void>;
+  saveMeetingMarkdown: (id: string) => Promise<boolean>;
   deleteMeeting: (id: string) => Promise<void>;
   deleteMeetings: (ids: string[]) => Promise<MeetingsDeleteResult>;
   renameMeeting: (id: string, title: string) => Promise<void>;
@@ -470,6 +478,7 @@ export type AppApi = {
   ) => Promise<void>;
   sendRecordingAudio: (speaker: Speaker, samples: Int16Array) => void;
   getRecording: () => Promise<RecordingState>;
+  getTranscriptBacklog: () => Promise<TranscriptBacklog[]>;
   startRecording: (title: string) => Promise<void>;
   resumeRecording: (id: string) => Promise<void>;
   pauseRecording: () => Promise<void>;
@@ -483,6 +492,9 @@ export type AppApi = {
   ) => () => void;
   onRecordingChanged: (callback: (state: RecordingState) => void) => () => void;
   onRecordingLevel: (callback: (level: number) => void) => () => void;
+  onTranscriptBacklog: (
+    callback: (backlog: TranscriptBacklog[]) => void,
+  ) => () => void;
   getSyncState: () => Promise<SyncState>;
   createRecoveryPhrase: () => Promise<void>;
   enterRecoveryPhrase: (phrase: string) => Promise<boolean>;

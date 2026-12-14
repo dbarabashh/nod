@@ -203,6 +203,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@automerge/automerge@3.5.0': 4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6
+
 importers:
 
   .:
@@ -246,7 +249,7 @@ importers:
     devDependencies:
       '@automerge/automerge':
         specifier: 3.5.0
-        version: 3.5.0
+        version: 3.5.0(patch_hash=4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6)
       '@electron-forge/cli':
         specifier: ^8.0.1
         version: 8.0.1(@types/react@19.3.0)(react-devtools-core@6.1.5)(supports-color@8.1.1)
@@ -312,7 +315,7 @@ importers:
     dependencies:
       '@automerge/automerge':
         specifier: 3.5.0
-        version: 3.5.0
+        version: 3.5.0(patch_hash=4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6)
       '@expo/ui':
         specifier: ~58.0.29
         version: 58.0.29(@babel/core@7.29.7(supports-color@8.1.1))(expo@58.0.26)(react-dom@19.3.0(react@19.3.0))(react-native-worklets@0.13.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -438,7 +441,7 @@ importers:
     devDependencies:
       '@automerge/automerge':
         specifier: 3.5.0
-        version: 3.5.0
+        version: 3.5.0(patch_hash=4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6)
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2
@@ -456,7 +459,7 @@ importers:
     dependencies:
       '@automerge/automerge':
         specifier: 3.5.0
-        version: 3.5.0
+        version: 3.5.0(patch_hash=4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -4638,7 +4641,7 @@ snapshots:
       ansi-styles: 6.2.3
       is-fullwidth-code-point: 5.1.0
 
-  '@automerge/automerge@3.5.0': {}
+  '@automerge/automerge@3.5.0(patch_hash=4fffa7cea9ee7cc98d0d7fc18d2212502457d88fe195a807d580d0bc190b1ca6)': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:
