@@ -24,6 +24,7 @@ import { backlogChanges } from './backlog.ts';
 import {
   sampleRate,
   type SpeechEngine,
+  type SpeechGpu,
   type WorkerEvent,
   type WorkerRequest,
 } from './protocol.ts';
@@ -121,34 +122,37 @@ function watchBacklog() {
 
 async function loadEngine(
   kind: SpeechEngine,
+  gpu: SpeechGpu,
   modelPath: string,
   vadPath: string,
 ): Promise<void> {
-  const key = `${kind}:${modelPath}`;
+  const key = `${kind}:${gpu}:${modelPath}`;
   if (engine?.key === key) {
     return;
   }
   await releaseEngine();
   // Silero is tiny and its GPU path crashes on Metal; the CPU is fast enough.
-  const vad = await initWhisperVad({
-    filePath: vadPath,
-    useGpu: false,
-    nThreads: 2,
-  });
+  const vad = await initWhisperVad(
+    { filePath: vadPath, useGpu: false, nThreads: 2 },
+    gpu,
+  );
   let model: WhisperContext | ParakeetContext;
   let transcribe: Engine['transcribe'];
   try {
     if (kind === 'whisper') {
-      const whisper = await initWhisper({ filePath: modelPath, useGpu: true });
+      const whisper = await initWhisper(
+        { filePath: modelPath, useGpu: true },
+        gpu,
+      );
       model = whisper;
       transcribe = async (pcm) =>
         (await whisper.transcribeData(pcm, { language: 'auto' }).promise)
           .result;
     } else {
-      const parakeet = await initParakeet({
-        filePath: modelPath,
-        useGpu: true,
-      });
+      const parakeet = await initParakeet(
+        { filePath: modelPath, useGpu: true },
+        gpu,
+      );
       model = parakeet;
       transcribe = async (pcm) =>
         (await parakeet.transcribeData(pcm).promise).result;
@@ -335,7 +339,12 @@ function handle(request: WorkerRequest) {
       );
       watchBacklog();
       void transcription(() =>
-        loadEngine(request.engine, request.modelPath, request.vadPath),
+        loadEngine(
+          request.engine,
+          request.gpu,
+          request.modelPath,
+          request.vadPath,
+        ),
       ).catch((error: unknown) =>
         post(
           trouble(

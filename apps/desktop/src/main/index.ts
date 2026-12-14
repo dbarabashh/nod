@@ -66,7 +66,9 @@ import { createArrivedSummaries } from './meetings/arrived-summaries.ts';
 import { createBacklog, timeLeft } from './meetings/backlog.ts';
 import { createQuitGuard } from './meetings/quit-guard.ts';
 import { createMeetingSession } from './meetings/session.ts';
+import { speechGpu } from './transcription/gpu.ts';
 import { createTranscriber } from './transcription/service.ts';
+import { forkWorker } from './transcription/worker-process.ts';
 import { createMeetingStore } from './meetings/store.ts';
 import { createModelManager } from './models/manager.ts';
 import { open, seal } from '@nod/core/crypto';
@@ -610,7 +612,17 @@ app.whenReady().then(async () => {
   });
   registerModelsIpc(appUrl, models);
   const transcriber = createTranscriber({
-    workerPath: path.join(__dirname, 'transcriber.cjs'),
+    fork: () => forkWorker(path.join(__dirname, 'transcriber.cjs')),
+    gpu: speechGpu(
+      process.platform,
+      (await appState.read()).speechGpuFailedIn,
+      app.getVersion(),
+    ),
+    onGpuFailed: () => {
+      appState
+        .update({ speechGpuFailedIn: app.getVersion() })
+        .catch(() => undefined);
+    },
     onLines: (meetingId, lines) => {
       recorder.appendLines(meetingId, lines).catch(() => undefined);
     },

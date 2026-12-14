@@ -21,6 +21,7 @@ describe('createAppStateStore', () => {
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },
+      speechGpuFailedIn: null,
     });
   });
 
@@ -33,10 +34,11 @@ describe('createAppStateStore', () => {
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },
+      speechGpuFailedIn: null,
     });
     assert.equal(
       await readFile(file, 'utf8'),
-      '{"onboardingCompleted":true,"suggestMeetings":true,"quietMeetingApps":[],"checkForUpdates":true,"testUpdates":false,"chosenModels":{"speech":null,"summary":null}}',
+      '{"onboardingCompleted":true,"suggestMeetings":true,"quietMeetingApps":[],"checkForUpdates":true,"testUpdates":false,"chosenModels":{"speech":null,"summary":null},"speechGpuFailedIn":null}',
     );
   });
 
@@ -55,6 +57,7 @@ describe('createAppStateStore', () => {
           checkForUpdates: true,
           testUpdates: false,
           chosenModels: { speech: null, summary: null },
+          speechGpuFailedIn: null,
         },
         {
           onboardingCompleted: true,
@@ -63,6 +66,7 @@ describe('createAppStateStore', () => {
           checkForUpdates: true,
           testUpdates: false,
           chosenModels: { speech: null, summary: null },
+          speechGpuFailedIn: null,
         },
       ],
     );
@@ -78,6 +82,7 @@ describe('createAppStateStore', () => {
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },
+      speechGpuFailedIn: null,
     });
   });
 

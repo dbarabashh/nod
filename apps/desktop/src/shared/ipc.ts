@@ -304,6 +304,7 @@ export type AppState = {
   checkForUpdates: boolean;
   testUpdates: boolean;
   chosenModels: ChosenModels;
+  speechGpuFailedIn: string | null;
 };
 
 export type UpdateStatus =
