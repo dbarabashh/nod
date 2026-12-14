@@ -71,6 +71,7 @@ import { createMeetingStore } from './meetings/store.ts';
 import { createModelManager } from './models/manager.ts';
 import { open, seal } from '@nod/core/crypto';
 import { meetingName, type Cipher } from '@nod/core/meetings';
+import { sealedWithBuiltInKey } from './security/built-in-key.ts';
 import { loadDataKey, type KeyWrap } from './security/data-key.ts';
 import { linuxPasswordStore } from './security/password-store.ts';
 import { createDisplayCaptureGate } from './security/display-capture-gate.ts';
@@ -206,13 +207,20 @@ let summaryArrived = (_id: string) => {};
 let scanForSummaries = () => {};
 
 const keychain: KeyWrap = {
-  wrap: (plain) => {
+  wrap: async (plain) => {
     requireSecureStorage();
-    return safeStorage.encryptString(plain);
+    const sealed = await safeStorage.encryptStringAsync(plain);
+    requireKeyring(sealed);
+    return sealed;
   },
-  unwrap: (data) => {
+  unwrap: async (data) => {
     requireSecureStorage();
-    return safeStorage.decryptString(data);
+    const { result, shouldReEncrypt } =
+      await safeStorage.decryptStringAsync(data);
+    return {
+      plain: result,
+      stale: shouldReEncrypt || sealedWithBuiltInKey(process.platform, data),
+    };
   },
 };
 
@@ -393,10 +401,10 @@ const meetingDetection = createMeetingDetection({
 const mcpService = createMcpService({
   file: createMcpSettingsFile(path.join(app.getPath('userData'), 'mcp.bin'), {
     ...keychain,
-    available: () => {
+    available: async () => {
       try {
         requireSecureStorage();
-        return safeStorage.isEncryptionAvailable();
+        return await safeStorage.isAsyncEncryptionAvailable();
       } catch {
         return false;
       }
@@ -433,6 +441,17 @@ function requireSecureStorage() {
     process.platform === 'linux' &&
     safeStorage.getSelectedStorageBackend() === 'basic_text'
   ) {
+    throw new Error(
+      'Meetings can’t be saved securely because no system keyring is available.',
+    );
+  }
+}
+
+// The async encryptor doesn't report its backend the way the sync one did, so
+// its output is checked as well. Reading such a file stays allowed: its key is
+// public anyway, and the rewrap it triggers moves it to the keyring.
+function requireKeyring(sealed: Buffer) {
+  if (sealedWithBuiltInKey(process.platform, sealed)) {
     throw new Error(
       'Meetings can’t be saved securely because no system keyring is available.',
     );

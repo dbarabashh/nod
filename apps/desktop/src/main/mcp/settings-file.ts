@@ -64,7 +64,7 @@ export function parseMcpSettings(raw: unknown): McpSettings {
 // the stand-in "off" settings never replace the real ones.
 export function createMcpSettingsFile(
   file: string,
-  keychain: KeyWrap & { available: () => boolean },
+  keychain: KeyWrap & { available: () => Promise<boolean> },
   now: () => number = Date.now,
 ): McpSettingsFile {
   let readOnly = false;
@@ -77,13 +77,15 @@ export function createMcpSettingsFile(
       } catch {
         return { settings: off, problem: null };
       }
-      if (!keychain.available()) {
+      if (!(await keychain.available())) {
         readOnly = true;
         return { settings: off, problem: 'unavailable' };
       }
       try {
         return {
-          settings: parseMcpSettings(JSON.parse(keychain.unwrap(data))),
+          settings: parseMcpSettings(
+            JSON.parse((await keychain.unwrap(data)).plain),
+          ),
           problem: null,
         };
       } catch {
@@ -101,7 +103,7 @@ export function createMcpSettingsFile(
       }
       await writeAtomically(
         file,
-        keychain.wrap(JSON.stringify(settings)),
+        await keychain.wrap(JSON.stringify(settings)),
         0o600,
       );
     },

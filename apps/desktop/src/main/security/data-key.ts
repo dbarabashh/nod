@@ -1,10 +1,12 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { keyLength, randomKey } from '@nod/core/crypto';
 
+export type Unwrapped = { plain: string; stale: boolean };
+
 export type KeyWrap = {
-  wrap: (plain: string) => Buffer;
-  unwrap: (data: Buffer) => string;
+  wrap: (plain: string) => Promise<Buffer>;
+  unwrap: (data: Buffer) => Promise<Unwrapped>;
 };
 
 function isMissing(error: unknown): boolean {
@@ -20,11 +22,11 @@ export async function loadDataKey(
   hasEncryptedData: () => Promise<boolean>,
 ): Promise<Buffer> {
   try {
-    const key = Buffer.from(keychain.unwrap(await readFile(file)), 'base64');
-    if (key.length !== keyLength) {
-      throw new Error('The data key is damaged');
+    const { plain, stale } = await openKey(file, keychain);
+    if (stale) {
+      await rewrap(file, keychain, plain).catch(() => undefined);
     }
-    return key;
+    return Buffer.from(plain, 'base64');
   } catch (error) {
     if (!isMissing(error)) {
       throw error;
@@ -36,7 +38,33 @@ export async function loadDataKey(
   const key = Buffer.from(randomKey());
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp`;
-  await writeFile(temporary, keychain.wrap(key.toString('base64')));
+  await writeFile(temporary, await keychain.wrap(key.toString('base64')));
   await rename(temporary, file);
   return key;
+}
+
+async function openKey(file: string, keychain: KeyWrap) {
+  const opened = await keychain.unwrap(await readFile(file));
+  if (Buffer.from(opened.plain, 'base64').length !== keyLength) {
+    throw new Error('The data key is damaged');
+  }
+  return opened;
+}
+
+// The keychain asks for a rewrap when its own key moved on. The old wrapping
+// is the only copy of the key, so the new one must open before replacing it.
+async function rewrap(file: string, keychain: KeyWrap, plain: string) {
+  const temporary = `${file}.tmp`;
+  const handle = await open(temporary, 'w');
+  try {
+    await handle.writeFile(await keychain.wrap(plain));
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  const { plain: check } = await openKey(temporary, keychain);
+  if (check !== plain) {
+    throw new Error('The rewrapped data key doesn’t open');
+  }
+  await rename(temporary, file);
 }

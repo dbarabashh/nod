@@ -59,15 +59,17 @@ export function createSyncSettings(options: {
 }) {
   const settingsFile = path.join(options.directory, 'sync.json');
 
-  function wrapKey(key: Uint8Array): string {
+  async function wrapKey(key: Uint8Array): Promise<string> {
     return Buffer.from(
-      options.keychain.wrap(Buffer.from(key).toString('base64')),
+      await options.keychain.wrap(Buffer.from(key).toString('base64')),
     ).toString('base64');
   }
 
   // A damaged old key only stops a hand-over from finishing; it never
   // makes the vault itself unreadable.
-  function handingOverOf(stored: unknown): { handingOver?: HandingOver } {
+  async function handingOverOf(
+    stored: unknown,
+  ): Promise<{ handingOver?: HandingOver }> {
     if (typeof stored !== 'object' || stored === null) {
       return {};
     }
@@ -81,17 +83,17 @@ export function createSyncSettings(options: {
       return {};
     }
     try {
-      return { handingOver: { key: unwrapKey(key), deviceId } };
+      return { handingOver: { key: await unwrapKey(key), deviceId } };
     } catch {
       return {};
     }
   }
 
-  function unwrapKey(wrapped: string): Uint8Array {
-    const key = Buffer.from(
-      options.keychain.unwrap(Buffer.from(wrapped, 'base64')),
-      'base64',
+  async function unwrapKey(wrapped: string): Promise<Uint8Array> {
+    const { plain } = await options.keychain.unwrap(
+      Buffer.from(wrapped, 'base64'),
     );
+    const key = Buffer.from(plain, 'base64');
     if (key.length !== keyLength) {
       throw new Error('The sync key is damaged');
     }
@@ -127,7 +129,7 @@ export function createSyncSettings(options: {
       if (typeof wrapped !== 'string') {
         throw new Error('Sync settings are damaged');
       }
-      const key = unwrapKey(wrapped);
+      const key = await unwrapKey(wrapped);
       const previous = field(raw, 'handingOver');
       return {
         id: vaultIdOf(key),
@@ -136,7 +138,7 @@ export function createSyncSettings(options: {
         transport,
         recoveryConfirmed: field(raw, 'recoveryConfirmed') === true,
         closed: field(raw, 'closed') === true,
-        ...handingOverOf(previous),
+        ...(await handingOverOf(previous)),
         ...(field(raw, 'restorePending') === true
           ? { restorePending: true }
           : {}),
@@ -152,13 +154,17 @@ export function createSyncSettings(options: {
   };
 
   async function persist(vault: Vault) {
+    const key = await wrapKey(vault.key);
+    const handingOverKey = vault.handingOver
+      ? await wrapKey(vault.handingOver.key)
+      : null;
     await writeAtomically(
       settingsFile,
       JSON.stringify({
-        key: wrapKey(vault.key),
+        key,
         handingOver: vault.handingOver
           ? {
-              key: wrapKey(vault.handingOver.key),
+              key: handingOverKey,
               deviceId: vault.handingOver.deviceId,
             }
           : null,

@@ -122,8 +122,11 @@ function recordingSharing(options: {
 }
 
 const reversing: KeyWrap = {
-  wrap: (plain) => Buffer.from(plain).reverse(),
-  unwrap: (data) => Buffer.from(data).reverse().toString(),
+  wrap: async (plain) => Buffer.from(plain).reverse(),
+  unwrap: async (data) => ({
+    plain: Buffer.from(data).reverse().toString(),
+    stale: false,
+  }),
 };
 
 // A device that leaves a vault leaves one file there: the features file that

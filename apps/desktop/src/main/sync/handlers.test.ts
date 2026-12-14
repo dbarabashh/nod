@@ -19,8 +19,11 @@ import { createDialogGate } from './dialog-gate.ts';
 import { createSyncSettings } from './settings.ts';
 
 const reversing: KeyWrap = {
-  wrap: (plain) => Buffer.from(plain).reverse(),
-  unwrap: (data) => Buffer.from(data).reverse().toString(),
+  wrap: async (plain) => Buffer.from(plain).reverse(),
+  unwrap: async (data) => ({
+    plain: Buffer.from(data).reverse().toString(),
+    stale: false,
+  }),
 };
 
 const zeroKeyPhrase = `${'abandon '.repeat(23)}art`;
