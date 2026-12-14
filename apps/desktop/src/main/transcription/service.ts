@@ -36,6 +36,7 @@ type Pending = {
 export function createTranscriber(options: {
   workerPath: string;
   onLines: (meetingId: string, lines: TranscriptLine[]) => void;
+  onBacklog: (meetingId: string, leftMs: number) => void;
   onFailure: (
     meetingId: string,
     trouble: TranscriptionTrouble,
@@ -43,7 +44,8 @@ export function createTranscriber(options: {
     current: boolean,
   ) => void;
 }): Transcriber {
-  const { workerPath, onLines, onFailure } = options;
+  const { workerPath, onLines, onBacklog, onFailure } = options;
+  const behind = new Set<string>();
   let worker: UtilityProcess | null = null;
   let listening: { meetingId: string; segment: number } | null = null;
   let segments = 0;
@@ -65,6 +67,15 @@ export function createTranscriber(options: {
         onLines(event.meetingId, event.lines);
         return;
       }
+      if (event.type === 'backlog') {
+        if (event.leftMs > 0) {
+          behind.add(event.meetingId);
+        } else {
+          behind.delete(event.meetingId);
+        }
+        onBacklog(event.meetingId, event.leftMs);
+        return;
+      }
       if (event.type === 'trouble') {
         const current = listening?.segment === event.segment;
         if (current || finishing.has(event.segment)) {
@@ -77,6 +88,10 @@ export function createTranscriber(options: {
     });
     child.on('exit', () => {
       worker = null;
+      for (const meetingId of behind) {
+        onBacklog(meetingId, 0);
+      }
+      behind.clear();
       for (const request of pending.values()) {
         request.reject(new Error('Transcription stopped unexpectedly'));
       }

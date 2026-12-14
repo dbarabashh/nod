@@ -7,7 +7,11 @@ import type { Transcriber } from '../transcription/service.ts';
 import { createRecorder } from './recorder.ts';
 import { createMeetingSession } from './session.ts';
 
-function setup(captureGraceMs = 0) {
+function setup(
+  captureGraceMs = 0,
+  refuseStart?: () => string | null,
+  onTranscribingChange?: () => void,
+) {
   let time = 1_000;
   let ids = 0;
   const calls: string[] = [];
@@ -103,6 +107,8 @@ function setup(captureGraceMs = 0) {
     onCaptureFinished: () => {
       captureFinished += 1;
     },
+    refuseStart,
+    onTranscribingChange,
   });
   return {
     recorder,
@@ -453,6 +459,81 @@ describe('createMeetingSession', () => {
     assert.equal(recorder.state().status, 'recording');
     finishFlush();
     await pausing;
+  });
+
+  it('reports a finished meeting whose last audio is still being transcribed', async () => {
+    const { recorder, session, setFlush } = setup();
+    await recorder.load();
+    await session.start('A');
+    let flushStarted = false;
+    let finishFlush = () => {};
+    setFlush(
+      () =>
+        new Promise<void>((resolve) => {
+          flushStarted = true;
+          finishFlush = resolve;
+        }),
+    );
+    const finishing = session.finish('m1');
+    for (let tick = 0; tick < 10 && !flushStarted; tick += 1) {
+      await settle();
+    }
+    assert.equal(session.transcribing(), true);
+    let transcribed = false;
+    const waiting = session.transcribed().then(() => {
+      transcribed = true;
+    });
+    await settle();
+    assert.equal(transcribed, false);
+    finishFlush();
+    await waiting;
+    await finishing;
+    assert.equal(session.transcribing(), false);
+  });
+
+  it('refuses to start a recording while Nod waits to quit', async () => {
+    const { recorder, session, calls } = setup(0, () => 'Nod is quitting');
+    await recorder.load();
+    await assert.rejects(session.start('A'), /Nod is quitting/);
+    assert.equal(recorder.state().status, 'idle');
+    assert.deepEqual(calls, []);
+  });
+
+  it('counts a meeting as being transcribed from the moment it stops', async () => {
+    const { recorder, session } = setup(50);
+    await recorder.load();
+    await session.start('A');
+    const pausing = session.pause();
+    await settle();
+    assert.equal(session.transcribing(), true);
+    session.captureStopped();
+    await pausing;
+    assert.equal(session.transcribing(), false);
+  });
+
+  it('tells when a stopped meeting starts and stops being transcribed', async () => {
+    const changes: boolean[] = [];
+    let session: ReturnType<typeof setup>['session'] | null = null;
+    const made = setup(0, undefined, () => {
+      changes.push(session?.transcribing() ?? false);
+    });
+    session = made.session;
+    await made.recorder.load();
+    await made.session.start('A');
+    let finishFlush = () => {};
+    made.setFlush(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFlush = resolve;
+        }),
+    );
+    const pausing = made.session.pause();
+    await settle();
+    await settle();
+    assert.deepEqual(changes, [true]);
+    finishFlush();
+    await pausing;
+    assert.deepEqual(changes, [true, false]);
   });
 
   it('finishes a meeting even when its last audio could not be transcribed', async () => {

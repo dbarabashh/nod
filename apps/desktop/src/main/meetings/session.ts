@@ -28,6 +28,10 @@ export type MeetingSession = {
   // Resolves to whether a summary was saved.
   summarize: (id: string, expected?: string | null) => Promise<boolean>;
   acceptsAudio: () => boolean;
+  // A paused meeting's last audio is transcribed after the pause returns,
+  // and only in memory, so quitting before it is done loses that part.
+  transcribing: () => boolean;
+  transcribed: () => Promise<void>;
   captureStopped: () => void;
   transcriptionFailed: (
     meetingId: string,
@@ -46,6 +50,9 @@ export function createMeetingSession(options: {
   // The page that captured the recording sent its last audio, or stopped
   // being waited for.
   onCaptureFinished?: () => void;
+  onTranscribingChange?: () => void;
+  // Why a recording can't start now, or null when it can.
+  refuseStart?: () => string | null;
 }): MeetingSession {
   const { recorder, models, transcriber, now, captureGraceMs } = options;
   let draining = false;
@@ -55,6 +62,21 @@ export function createMeetingSession(options: {
   let listens = 0;
   // Counted: the widget and the window can both ask to finish one meeting.
   const finishing = new Map<string, number>();
+  const flushing = new Set<Promise<void>>();
+  let stopping = 0;
+
+  function transcribing(): boolean {
+    return stopping > 0 || flushing.size > 0;
+  }
+
+  function changing<T>(change: () => T): T {
+    const before = transcribing();
+    const result = change();
+    if (transcribing() !== before) {
+      options.onTranscribingChange?.();
+    }
+    return result;
+  }
 
   // Start, pause and finish each await several steps; running them one at a
   // time keeps a resume from landing in the middle of a finish.
@@ -122,6 +144,10 @@ export function createMeetingSession(options: {
   }
 
   async function begin(run: () => Promise<unknown>) {
+    const refused = options.refuseStart?.() ?? null;
+    if (refused !== null) {
+      throw new Error(refused);
+    }
     const setup = await speechSetup();
     if (!setup) {
       const downloading = (await models.list().catch(() => [])).some(
@@ -167,20 +193,32 @@ export function createMeetingSession(options: {
   async function stop(): Promise<{ flushed: Promise<void> }> {
     const state = recorder.state();
     let flushed = Promise.resolve();
-    const captured =
-      state.status === 'recording' ? captureDone() : Promise.resolve();
-    draining = state.status === 'recording';
+    const live = state.status === 'recording';
+    const captured = live ? captureDone() : Promise.resolve();
+    draining = live;
+    if (live) {
+      changing(() => (stopping += 1));
+    }
     try {
       await recorder.pause();
     } finally {
       if (state.status === 'recording') {
         await captured;
         draining = false;
-        options.onCaptureFinished?.();
+        try {
+          options.onCaptureFinished?.();
+        } catch {
+          // The flush below must still run, or stopping never ends.
+        }
         const id = state.meetingId;
-        flushed = transcriber.flush().catch((error: unknown) => {
+        const flush = transcriber.flush().catch((error: unknown) => {
           recorder.setProblem(id, partLost(error));
         });
+        changing(() => {
+          stopping -= 1;
+          flushing.add(flush);
+        });
+        flushed = flush.finally(() => changing(() => flushing.delete(flush)));
       }
     }
     return { flushed };
@@ -268,6 +306,10 @@ export function createMeetingSession(options: {
     },
     summarize,
     acceptsAudio: () => draining || recorder.state().status === 'recording',
+    transcribing,
+    transcribed: async () => {
+      await Promise.all(flushing);
+    },
     captureStopped: () => releaseCapture(),
     transcriptionFailed: (meetingId, trouble, message, current) => {
       const state = recorder.state();

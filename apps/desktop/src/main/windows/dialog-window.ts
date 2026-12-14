@@ -11,10 +11,10 @@ import { openPage } from './page-window.ts';
 
 const margin = 48;
 
-// Every question sync or sharing asks, drawn by main in a window of its own
-// over the app, which a page script can't read or click through. The answer
-// arrives as the form's navigation to the dialog's own scheme; Escape or
-// closing the window is a Cancel.
+// Every question sync, sharing or a quit mid-transcript asks, drawn by main in
+// a window of its own over the app, which a page script can't read or click
+// through. The answer arrives as the form's navigation to the dialog's own
+// scheme; Escape or closing the window is a Cancel.
 export function showDialogWindow(
   question: Question,
   parent: BrowserWindow | null,

@@ -6,6 +6,7 @@ import {
   pcmSampleRate,
   type MeetingPart,
   type Speaker,
+  type TranscriptBacklog,
   type WidgetDragPhase,
 } from '../../shared/ipc.ts';
 import { createAudioBudget } from '../meetings/audio-budget.ts';
@@ -88,6 +89,7 @@ export function registerRecordingIpc(options: {
   dragWidget: (phase: WidgetDragPhase, dx: number, dy: number) => void;
   copyText: (text: string) => void;
   capture: CapturePage<WebContents>;
+  backlog: () => TranscriptBacklog[];
 }): void {
   const {
     appUrl,
@@ -99,6 +101,7 @@ export function registerRecordingIpc(options: {
     dragWidget,
     copyText,
     capture,
+    backlog,
   } = options;
   handleFromApp(appUrl, IpcChannel.listMeetings, recorder.list);
   handleFromApp(appUrl, IpcChannel.getMeeting, (id) =>
@@ -116,6 +119,7 @@ export function registerRecordingIpc(options: {
     copyText(text);
   });
   handleFromApp(appUrl, IpcChannel.getRecording, recorder.state);
+  handleFromApp(appUrl, IpcChannel.getTranscriptBacklog, backlog);
   // The page that starts or resumes a recording is the one capturing it.
   const capturedBy = async (page: WebContents, begin: () => Promise<void>) => {
     const undo = capture.claim(page);
@@ -230,6 +234,10 @@ export function registerRecordingIpc(options: {
       transcriber.audio(speaker, samples);
     }
   });
+}
+
+export function broadcastBacklog(backlog: TranscriptBacklog[]): void {
+  broadcast(IpcEvent.onTranscriptBacklog, backlog);
 }
 
 export function broadcastRecording(recorder: Recorder): void {

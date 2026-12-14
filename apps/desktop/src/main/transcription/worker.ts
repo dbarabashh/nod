@@ -12,7 +12,7 @@ import {
   type WhisperContext,
   type WhisperVadContext,
 } from '@fugood/whisper.node';
-import type { Speaker } from '@nod/core/meetings';
+import type { Speaker, TranscriptLine } from '@nod/core/meetings';
 import {
   append,
   drainSpeech,
@@ -20,6 +20,7 @@ import {
   type AudioBuffer,
 } from '@nod/core/transcription';
 import { ignoreClosedOutput } from '../closed-output.ts';
+import { backlogChanges } from './backlog.ts';
 import {
   sampleRate,
   type SpeechEngine,
@@ -31,6 +32,8 @@ ignoreClosedOutput();
 
 const samplesPerMs = sampleRate / 1000;
 const processEveryMs = 2_000;
+const backlogEveryMs = 1_000;
+const lineBatchMs = 250;
 const summaryReplyTokens = 1_024;
 const summaryPromptTokens = 512;
 
@@ -47,10 +50,16 @@ type Stream = {
   speaker: Speaker;
   buffer: AudioBuffer;
   unprocessedMs: number;
+  doneMs: number;
 };
 
 let engine: Engine | null = null;
 let streams = new Map<Speaker, Stream>();
+const finishing = new Set<Stream>();
+let reported = new Map<string, number>();
+let backlogTimer: ReturnType<typeof setInterval> | null = null;
+const unsent = new Map<string, TranscriptLine[]>();
+let lineTimer: ReturnType<typeof setTimeout> | null = null;
 const speakers: Speaker[] = ['me', 'others'];
 
 function serial() {
@@ -68,6 +77,46 @@ const transcription = serial();
 
 function post(event: WorkerEvent) {
   process.parentPort.postMessage(event);
+}
+
+function sendLines() {
+  if (lineTimer !== null) {
+    clearTimeout(lineTimer);
+    lineTimer = null;
+  }
+  for (const [meetingId, lines] of unsent) {
+    post({ type: 'lines', meetingId, lines });
+  }
+  unsent.clear();
+}
+
+function queueLine(meetingId: string, line: TranscriptLine) {
+  unsent.set(meetingId, [...(unsent.get(meetingId) ?? []), line]);
+  lineTimer ??= setTimeout(sendLines, lineBatchMs);
+}
+
+function reportBacklog() {
+  const live = [...streams.values(), ...finishing];
+  const { changes, reported: next } = backlogChanges(
+    live.map((stream) => ({
+      meetingId: stream.meetingId,
+      endMs: stream.buffer.baseMs + stream.buffer.samples / samplesPerMs,
+      doneMs: Math.max(stream.buffer.baseMs, stream.doneMs),
+    })),
+    reported,
+  );
+  reported = next;
+  for (const change of changes) {
+    post({ type: 'backlog', ...change });
+  }
+  if (live.length === 0 && reported.size === 0 && backlogTimer !== null) {
+    clearInterval(backlogTimer);
+    backlogTimer = null;
+  }
+}
+
+function watchBacklog() {
+  backlogTimer ??= setInterval(reportBacklog, backlogEveryMs);
 }
 
 async function loadEngine(
@@ -125,24 +174,31 @@ async function releaseEngine(): Promise<void> {
   await current?.release();
 }
 
+// Lines go out a few times a second while a drain runs, so a long one shows
+// its progress and keeps what it had done if it fails halfway.
 async function drain(stream: Stream, final: boolean): Promise<void> {
   const current = engine;
-  const lines = await drainSpeech({
-    buffer: stream.buffer,
-    speaker: stream.speaker,
-    final,
-    newId: randomUUID,
-    engine: current && {
-      detectSpeech: async (audio) =>
-        (await current.vad.detectSpeechData(audio.buffer)).map((segment) => ({
-          startMs: segment.t0 * 10,
-          endMs: segment.t1 * 10,
-        })),
-      transcribe: (pcm) => current.transcribe(pcm.buffer),
-    },
-  });
-  if (lines.length > 0) {
-    post({ type: 'lines', meetingId: stream.meetingId, lines });
+  try {
+    await drainSpeech({
+      buffer: stream.buffer,
+      speaker: stream.speaker,
+      final,
+      newId: randomUUID,
+      engine: current && {
+        detectSpeech: async (audio) =>
+          (await current.vad.detectSpeechData(audio.buffer)).map((segment) => ({
+            startMs: segment.t0 * 10,
+            endMs: segment.t1 * 10,
+          })),
+        transcribe: (pcm) => current.transcribe(pcm.buffer),
+      },
+      onLine: async (line) => {
+        stream.doneMs = Math.max(stream.doneMs, line.endMs);
+        queueLine(stream.meetingId, line);
+      },
+    });
+  } finally {
+    sendLines();
   }
 }
 
@@ -273,9 +329,11 @@ function handle(request: WorkerRequest) {
             speaker,
             buffer: emptyBuffer(request.offsetMs),
             unprocessedMs: 0,
+            doneMs: request.offsetMs,
           },
         ]),
       );
+      watchBacklog();
       void transcription(() =>
         loadEngine(request.engine, request.modelPath, request.vadPath),
       ).catch((error: unknown) =>
@@ -307,6 +365,9 @@ function handle(request: WorkerRequest) {
     case 'flush': {
       const current = [...streams.values()];
       streams = new Map();
+      for (const stream of current) {
+        finishing.add(stream);
+      }
       void transcription(async () => {
         const errors: unknown[] = [];
         for (const stream of current) {
@@ -318,10 +379,17 @@ function handle(request: WorkerRequest) {
         if (errors.length > 0) {
           throw errors[0];
         }
-      }).then(
-        () => post({ type: 'flushed', requestId: request.requestId }),
-        (error: unknown) => post(failure(request.requestId, error)),
-      );
+      })
+        .finally(() => {
+          for (const stream of current) {
+            finishing.delete(stream);
+          }
+          reportBacklog();
+        })
+        .then(
+          () => post({ type: 'flushed', requestId: request.requestId }),
+          (error: unknown) => post(failure(request.requestId, error)),
+        );
       break;
     }
     case 'summarize':

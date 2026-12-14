@@ -50,6 +50,7 @@
   --color-widget-fg: var(--gray-200);
   --color-widget-mark: var(--gray-400);
   --color-widget-level: var(--lime-500);
+  --color-widget-track: var(--gray-700);
   --color-text: light-dark(var(--gray-900), var(--gray-50));
   --color-text-muted: light-dark(var(--gray-600), var(--gray-400));
   --color-text-disabled: light-dark(var(--gray-400), var(--gray-600));

@@ -126,6 +126,31 @@
     }
   }
 
+  .recording-widget__progress {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    justify-self: center;
+    align-self: center;
+    inline-size: var(--space-1);
+    block-size: var(--space-4);
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background-color: var(--color-widget-track);
+  }
+
+  .recording-widget__progress-fill {
+    inline-size: 100%;
+    background-color: var(--color-widget-level);
+    transition: block-size var(--duration-fast) var(--ease-out);
+  }
+
+  .transcript-backlog {
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
   .recording-widget__level,
   .recording-widget__pause-icon {
     grid-area: 1 / 1;
@@ -172,10 +197,19 @@
     .recording-widget__mark {
       color: ButtonText;
     }
+
+    .recording-widget__progress {
+      background-color: GrayText;
+    }
+
+    .recording-widget__progress-fill {
+      background-color: Highlight;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .level-bars__bar {
+    .level-bars__bar,
+    .recording-widget__progress-fill {
       transition: none;
     }
   }

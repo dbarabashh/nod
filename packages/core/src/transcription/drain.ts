@@ -19,7 +19,9 @@ export type SpeechEngine = {
 // Transcribes the speech in a stream's buffer that has settled, and keeps
 // the rest for later. With `final`, everything left is transcribed. Audio no
 // engine could hear is dropped, so a failed model can't hold the whole
-// meeting in memory; audio a failing engine choked on is dropped too.
+// meeting in memory. A chunk the engine fails on is dropped and the chunks
+// after it are still transcribed, since a buffer that fell behind holds
+// minutes of them; the first failure is thrown once the rest is done.
 // `onLine` gets each line as soon as it is transcribed, so a long final
 // drain that is cut short keeps what it had done.
 export async function drainSpeech(options: {
@@ -42,23 +44,40 @@ export async function drainSpeech(options: {
     consume(buffer, taken, bufferMs, samplesPerMs);
     return [];
   }
+  let speech: Span[];
   try {
-    const speech = await engine.detectSpeech(audio);
-    const plan = planChunks(
-      speech,
-      bufferMs,
-      final,
-      options.chunks ?? defaultChunkOptions,
-    );
-    const baseMs = buffer.baseMs;
-    const lines: TranscriptLine[] = [];
+    speech = await engine.detectSpeech(audio);
+  } catch (error) {
+    consume(buffer, taken, bufferMs, samplesPerMs);
+    throw error;
+  }
+  const plan = planChunks(
+    speech,
+    bufferMs,
+    final,
+    options.chunks ?? defaultChunkOptions,
+  );
+  const baseMs = buffer.baseMs;
+  const lines: TranscriptLine[] = [];
+  const failures: unknown[] = [];
+  try {
     for (const chunk of plan.chunks) {
-      const text = await engine.transcribe(
-        audio.slice(
-          Math.floor(chunk.startMs * samplesPerMs),
-          Math.ceil(chunk.endMs * samplesPerMs),
-        ),
-      );
+      const text = await Promise.resolve()
+        .then(() =>
+          engine.transcribe(
+            audio.slice(
+              Math.floor(chunk.startMs * samplesPerMs),
+              Math.ceil(chunk.endMs * samplesPerMs),
+            ),
+          ),
+        )
+        .catch((error: unknown) => {
+          failures.push(error);
+          return null;
+        });
+      if (text === null) {
+        continue;
+      }
       const line: TranscriptLine = {
         id: newId(),
         speaker,
@@ -69,10 +88,13 @@ export async function drainSpeech(options: {
       lines.push(line);
       await options.onLine?.(line);
     }
-    consume(buffer, taken, plan.consumeMs, samplesPerMs);
-    return lines;
   } catch (error) {
     consume(buffer, taken, bufferMs, samplesPerMs);
     throw error;
   }
+  consume(buffer, taken, plan.consumeMs, samplesPerMs);
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+  return lines;
 }

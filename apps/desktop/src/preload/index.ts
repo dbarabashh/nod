@@ -80,6 +80,8 @@ const api: AppApi = {
   sendRecordingAudio: (speaker, samples) =>
     ipcRenderer.send(IpcChannel.sendRecordingAudio, speaker, samples),
   getRecording: () => ipcRenderer.invoke(IpcChannel.getRecording),
+  getTranscriptBacklog: () =>
+    ipcRenderer.invoke(IpcChannel.getTranscriptBacklog),
   startRecording: (title) =>
     ipcRenderer.invoke(IpcChannel.startRecording, title),
   resumeRecording: (id) => ipcRenderer.invoke(IpcChannel.resumeRecording, id),
@@ -97,6 +99,8 @@ const api: AppApi = {
     subscribe(IpcEvent.onRecordingChanged, callback),
   onRecordingLevel: (callback) =>
     subscribe(IpcEvent.onRecordingLevel, callback),
+  onTranscriptBacklog: (callback) =>
+    subscribe(IpcEvent.onTranscriptBacklog, callback),
   getSyncState: () => ipcRenderer.invoke(IpcChannel.getSyncState),
   createRecoveryPhrase: () =>
     clicked(() => ipcRenderer.invoke(IpcChannel.createRecoveryPhrase)),

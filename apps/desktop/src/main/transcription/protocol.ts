@@ -26,6 +26,7 @@ export type WorkerRequest =
 export type WorkerEvent =
   | { type: 'lines'; meetingId: string; lines: TranscriptLine[] }
   | { type: 'flushed'; requestId: number }
+  | { type: 'backlog'; meetingId: string; leftMs: number }
   | { type: 'summary'; requestId: number; text: string; title: string }
   | { type: 'failed'; requestId: number; message: string }
   | {

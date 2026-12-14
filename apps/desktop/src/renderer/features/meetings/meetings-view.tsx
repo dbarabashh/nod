@@ -32,6 +32,7 @@ type MeetingsViewProps = {
   folder: string | null;
   recordButton: ReactNode;
   meetingActions: (meeting: Meeting) => ReactNode;
+  transcriptNote: (meeting: Meeting) => ReactNode;
   shareTargets: ShareTargets | null;
   onOpenSharedNote: (target: string, id: string) => void;
 };
@@ -42,6 +43,7 @@ export function MeetingsView({
   folder,
   recordButton,
   meetingActions,
+  transcriptNote,
   shareTargets,
   onOpenSharedNote,
 }: MeetingsViewProps) {
@@ -205,6 +207,7 @@ export function MeetingsView({
         folders={folders}
         now={now}
         actions={meetingActions(selected)}
+        transcriptNote={transcriptNote(selected)}
         shareTargets={shareTargets}
         onOpenSharedNote={onOpenSharedNote}
         onBack={() => {

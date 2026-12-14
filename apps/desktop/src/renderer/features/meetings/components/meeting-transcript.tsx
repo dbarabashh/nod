@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { MeetingDetail, SharedCopyInfo } from '../../../../shared/ipc.ts';
 import {
   Button,
@@ -23,11 +23,13 @@ import { TranscriptSearch } from './transcript-search.tsx';
 export function MeetingTranscript({
   meetingId,
   status,
+  note,
   shareTargets,
   onOpenSharedNote,
 }: {
   meetingId: string;
   status: MeetingStatus;
+  note: ReactNode;
   shareTargets: ShareTargets | null;
   onOpenSharedNote: (target: string, id: string) => void;
 }) {
@@ -135,6 +137,7 @@ export function MeetingTranscript({
             label: 'Transcript',
             content: (
               <section className="meeting-detail__section">
+                {note}
                 {detail.problem && (
                   <p className="meeting-detail__note" role="alert">
                     {detail.problem}

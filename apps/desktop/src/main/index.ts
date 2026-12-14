@@ -42,7 +42,11 @@ import { loopbackExchange, runStdioBridge } from './mcp/bridge.ts';
 import { createMcpSettingsFile } from './mcp/settings-file.ts';
 import { createMcpService } from './mcp/service.ts';
 import { broadcastModels, registerModelsIpc } from './ipc/models.ts';
-import { broadcastRecording, registerRecordingIpc } from './ipc/recording.ts';
+import {
+  broadcastBacklog,
+  broadcastRecording,
+  registerRecordingIpc,
+} from './ipc/recording.ts';
 import { broadcastSync, registerSyncIpc } from './ipc/sync.ts';
 import { createSyncHandlers } from './sync/handlers.ts';
 import { createDialogGate, type Question } from './sync/dialog-gate.ts';
@@ -58,6 +62,8 @@ import { createCapturePage } from './meetings/capture-page.ts';
 import { createMeetingImport } from './meetings/import-file.ts';
 import { createRecorder } from './meetings/recorder.ts';
 import { createArrivedSummaries } from './meetings/arrived-summaries.ts';
+import { createBacklog, timeLeft } from './meetings/backlog.ts';
+import { createQuitGuard } from './meetings/quit-guard.ts';
 import { createMeetingSession } from './meetings/session.ts';
 import { createTranscriber } from './transcription/service.ts';
 import { createMeetingStore } from './meetings/store.ts';
@@ -179,12 +185,22 @@ const appUrl =
 
 const heartbeatMs = 5_000;
 const relayTimeoutMs = 60_000;
-const quitFlushMs = 10_000;
+const quitGraceMs = 10_000;
+// A stopped meeting's last seconds are usually written before anyone could
+// read a notice about them.
+const finishingShownMs = 10_000;
 
 let mainWindow: BrowserWindow | null = null;
 let widget: BrowserWindow | null = null;
-let quitting = false;
 let pauseRecording = () => recorder.pause();
+let transcribing = () => false;
+let transcribed = () => Promise.resolve();
+let askQuitNow = (_stoppedRecording: boolean) => Promise.resolve(true);
+let quitQuietly = false;
+const backlog = createBacklog((list) => {
+  broadcastBacklog(list);
+  syncWidget();
+});
 let summaryArrived = (_id: string) => {};
 let scanForSummaries = () => {};
 
@@ -315,6 +331,9 @@ const recorder = createRecorder({
     if (recording() !== wasRecording) {
       wasRecording = recording();
       meetingDetection.refresh();
+      if (!wasRecording && !quitGuard.pending()) {
+        showHiddenMainWindow();
+      }
     }
   },
 });
@@ -423,20 +442,29 @@ function recording(): boolean {
   return recorder.state().status === 'recording';
 }
 
+// The widget stays while a stopped meeting's transcript is being finished,
+// so closing the last window doesn't leave Nod running with nothing shown.
 function syncWidget() {
-  if (recording() && !widget) {
+  const shown =
+    recording() || (transcribing() && backlog.longestMs() >= finishingShownMs);
+  if (shown && !widget) {
     widget = openRecordingWidget(appUrl);
     widget.on('closed', () => {
       widget = null;
-      if (recording() && !quitting) {
+      if (recording() && !quitGuard.pending()) {
         showMainWindow();
       }
     });
-  } else if (!recording() && widget) {
+  } else if (!shown && widget) {
     widget.destroy();
-    if (mainWindow && !mainWindow.isVisible()) {
-      showMainWindow();
-    }
+  }
+}
+
+// A window closed during a recording was only hidden, so it comes back when
+// the recording stops.
+function showHiddenMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+    showMainWindow();
   }
 }
 
@@ -448,7 +476,7 @@ function showMainWindow() {
   }
   mainWindow = createMainWindow({
     appUrl,
-    keepAlive: () => recording() && !quitting,
+    keepAlive: () => recording() && !quitGuard.pending(),
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -515,6 +543,7 @@ app.whenReady().then(async () => {
       (await appState.read()).testUpdates ? 'test' : 'stable',
     automatic: async () => (await appState.read()).checkForUpdates,
     recording,
+    transcribing: () => transcribing(),
     now: Date.now,
     every: (ms, run) => {
       const timer = setInterval(run, ms);
@@ -565,6 +594,7 @@ app.whenReady().then(async () => {
     onLines: (meetingId, lines) => {
       recorder.appendLines(meetingId, lines).catch(() => undefined);
     },
+    onBacklog: backlog.report,
     onFailure: (meetingId, trouble, message, current) =>
       meetingSession.transcriptionFailed(meetingId, trouble, message, current),
   });
@@ -575,8 +605,15 @@ app.whenReady().then(async () => {
     now: Date.now,
     captureGraceMs: 1_000,
     onCaptureFinished: () => capturePage.release(),
+    onTranscribingChange: syncWidget,
+    refuseStart: () =>
+      quitGuard.pending()
+        ? 'Nod quits once the last meeting’s transcript is done, so it can’t start a new recording now.'
+        : null,
   });
   pauseRecording = meetingSession.pause;
+  transcribing = meetingSession.transcribing;
+  transcribed = meetingSession.transcribed;
   const arrivedSummaries = createArrivedSummaries({
     meeting: recorder.transcriptOf,
     summarize: meetingSession.summarize,
@@ -606,6 +643,7 @@ app.whenReady().then(async () => {
     dragWidget: createWidgetDrag(() => widget),
     copyText: (text) => clipboard.writeText(text),
     capture: capturePage,
+    backlog: backlog.list,
   });
   registerMeetingImportIpc(
     appUrl,
@@ -625,6 +663,16 @@ app.whenReady().then(async () => {
         mainWindow.webContents.send(IpcEvent.onDialogChanged, open);
       }
     });
+  // A dialog over a hidden window would be a sheet nobody sees on macOS.
+  askQuitNow = (stoppedRecording) => {
+    showMainWindow();
+    return confirmInMain({
+      message: 'Nod is still writing the transcript',
+      detail: `${stoppedRecording ? 'The recording has stopped. ' : ''}The last meeting still has ${timeLeft(backlog.longestMs())} of audio to transcribe. Quitting now loses that part, because the audio isn’t kept.`,
+      confirmLabel: 'Quit now',
+      cancelLabel: 'Don’t quit',
+    });
+  };
   const dialogGate = createDialogGate({
     confirm: confirmInMain,
     now: Date.now,
@@ -690,32 +738,47 @@ app.whenReady().then(async () => {
   }
   registerMcpIpc(appUrl, mcpService, clipboard);
   await mcpService.load();
-  app.on('second-instance', showMainWindow);
+  app.on('second-instance', () => {
+    quitGuard.reopened();
+    showMainWindow();
+  });
   showMainWindow();
   updater.start();
 
-  app.on('activate', showMainWindow);
+  app.on('activate', () => {
+    quitGuard.reopened();
+    showMainWindow();
+  });
+});
+
+const quitGuard = createQuitGuard({
+  pause: () => pauseRecording(),
+  recording,
+  transcribing: () => transcribing(),
+  transcribed: () => transcribed(),
+  askQuitNow: (stoppedRecording) => askQuitNow(stoppedRecording),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  graceMs: quitGraceMs,
+  // Everything is on disk by then; exit() avoids a second quit request,
+  // which Electron ignores after a quit started by a signal was cancelled.
+  exit: () => {
+    void meetingStore
+      .flush()
+      .catch(() => undefined)
+      .finally(() => app.exit());
+  },
 });
 
 app.on('before-quit', (event) => {
-  if (quitting) {
-    return;
-  }
   event.preventDefault();
-  quitting = true;
-  // Everything is on disk by then; exit() avoids a second quit request,
-  // which Electron ignores after a quit started by a signal was cancelled.
-  void Promise.race([
-    pauseRecording(),
-    new Promise((resolve) => setTimeout(resolve, quitFlushMs)),
-  ])
-    .catch(() => undefined)
-    .then(() => meetingStore.flush())
-    .finally(() => app.exit());
+  const quietly = quitQuietly;
+  quitQuietly = false;
+  quitGuard.request(quietly);
 });
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
+    quitQuietly = true;
     app.quit();
   }
 });

@@ -16,6 +16,7 @@ type MeetingDetailProps = {
   folders: string[];
   now: Date;
   actions: ReactNode;
+  transcriptNote: ReactNode;
   shareTargets: ShareTargets | null;
   onOpenSharedNote: (target: string, id: string) => void;
   onBack: () => void;
@@ -26,6 +27,7 @@ export function MeetingDetail({
   folders,
   now,
   actions,
+  transcriptNote,
   shareTargets,
   onOpenSharedNote,
   onBack,
@@ -105,6 +107,7 @@ export function MeetingDetail({
           <MeetingTranscript
             meetingId={meeting.id}
             status={meeting.status}
+            note={transcriptNote}
             shareTargets={shareTargets}
             onOpenSharedNote={onOpenSharedNote}
           />

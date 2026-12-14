@@ -6,6 +6,14 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+- Quitting Nod no longer cuts off the end of a transcript. On a computer
+  that transcribes slower than people talk, which is often the case on Linux,
+  the last minutes of a meeting are still being written after you stop. Nod
+  now waits for them: the recording widget stays and fills up as the
+  transcript is finished, the meeting shows how much audio is left, and
+  quitting in the meantime asks first. While a meeting records, it also says
+  when its transcript has fallen more than a minute behind.
+
 ## 0.4.1 — 2026-12-05
 
 - On a Mac, Nod can update from a release whose download address names the

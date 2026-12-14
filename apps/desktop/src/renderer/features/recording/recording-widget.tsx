@@ -13,6 +13,11 @@ import {
 } from './api.ts';
 import { LevelBars } from './components/level-bars.tsx';
 import { NodMark } from './components/nod-mark.tsx';
+import { finishedShare, timeLeft } from './lib/time-left.ts';
+import {
+  useLoadedRecording,
+  useLongestTranscriptLeft,
+} from './use-recording.ts';
 import './recording.css';
 
 const clickSlop = 4;
@@ -78,23 +83,69 @@ function useWidgetDrag() {
   };
 }
 
+function FinishingProgress() {
+  const left = useLongestTranscriptLeft();
+  const [mostLeft, setMostLeft] = useState(0);
+  if (left > mostLeft) {
+    setMostLeft(left);
+  }
+  const percent =
+    mostLeft === 0 ? 0 : Math.round(finishedShare(left, mostLeft) * 100);
+  const text = `Finishing the transcript: ${timeLeft(left)} of audio left`;
+  return (
+    <div
+      className="recording-widget__progress"
+      role="progressbar"
+      aria-label="Finishing the transcript"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={text}
+      title={text}
+    >
+      <span
+        className="recording-widget__progress-fill"
+        style={{ blockSize: `${percent}%` }}
+      />
+    </div>
+  );
+}
+
 export function RecordingWidget() {
   const [level, setLevel] = useState(0);
   const drag = useWidgetDrag();
+  const recording = useLoadedRecording();
 
   useEffect(() => onRecordingLevel(setLevel), []);
 
+  const open = (
+    <button
+      type="button"
+      className="recording-widget__open"
+      onClick={() => void showMainWindow()}
+      aria-label="Open the app"
+      title="Open the app"
+    >
+      <NodMark className="recording-widget__mark" />
+    </button>
+  );
+
+  if (recording === null) {
+    return <main className="recording-widget" {...drag} />;
+  }
+
+  if (recording.status !== 'recording') {
+    return (
+      <main className="recording-widget" {...drag}>
+        {open}
+        <FinishingProgress />
+      </main>
+    );
+  }
+
   return (
     <main className="recording-widget" {...drag}>
-      <button
-        type="button"
-        className="recording-widget__open"
-        onClick={() => void showMainWindow()}
-        aria-label="Open the app"
-        title="Open the app"
-      >
-        <NodMark className="recording-widget__mark" />
-      </button>
+      {open}
       <button
         type="button"
         className="recording-widget__pause"

@@ -36,6 +36,7 @@ export type UpdaterOptions = {
   channel: () => Promise<Channel>;
   automatic: () => Promise<boolean>;
   recording: () => boolean;
+  transcribing: () => boolean;
   now: () => number;
   every: (ms: number, run: () => void) => () => void;
   later: (ms: number, run: () => void) => () => void;
@@ -240,6 +241,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
     }
     if (options.recording()) {
       throw new Error('Stop recording first: installing restarts Nod.');
+    }
+    if (options.transcribing()) {
+      throw new Error(
+        'Nod is still writing the last meeting’s transcript. Install the update once it’s done.',
+      );
     }
     squirrel.install();
   }
