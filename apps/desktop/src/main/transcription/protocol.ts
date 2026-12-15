@@ -3,6 +3,8 @@ import type { SpeechModel } from '@nod/core/models';
 
 export type SpeechEngine = SpeechModel['engine'];
 
+export type SpeechGpu = 'default' | 'vulkan';
+
 export type WorkerRequest =
   | {
       type: 'start';

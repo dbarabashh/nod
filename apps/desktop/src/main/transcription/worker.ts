@@ -24,6 +24,7 @@ import { backlogChanges } from './backlog.ts';
 import {
   sampleRate,
   type SpeechEngine,
+  type SpeechGpu,
   type WorkerEvent,
   type WorkerRequest,
 } from './protocol.ts';
@@ -71,8 +72,7 @@ function serial() {
   };
 }
 
-// Summaries share the queue with transcription: a summary model loaded next
-// to a live meeting's speech model can run out of memory or fall behind.
+// The drains of a meeting's two speakers share one engine, so they take turns.
 const transcription = serial();
 
 function post(event: WorkerEvent) {
@@ -119,6 +119,10 @@ function watchBacklog() {
   backlogTimer ??= setInterval(reportBacklog, backlogEveryMs);
 }
 
+const gpu: SpeechGpu = process.argv.includes('--gpu=vulkan')
+  ? 'vulkan'
+  : 'default';
+
 async function loadEngine(
   kind: SpeechEngine,
   modelPath: string,
@@ -130,25 +134,27 @@ async function loadEngine(
   }
   await releaseEngine();
   // Silero is tiny and its GPU path crashes on Metal; the CPU is fast enough.
-  const vad = await initWhisperVad({
-    filePath: vadPath,
-    useGpu: false,
-    nThreads: 2,
-  });
+  const vad = await initWhisperVad(
+    { filePath: vadPath, useGpu: false, nThreads: 2 },
+    gpu,
+  );
   let model: WhisperContext | ParakeetContext;
   let transcribe: Engine['transcribe'];
   try {
     if (kind === 'whisper') {
-      const whisper = await initWhisper({ filePath: modelPath, useGpu: true });
+      const whisper = await initWhisper(
+        { filePath: modelPath, useGpu: true },
+        gpu,
+      );
       model = whisper;
       transcribe = async (pcm) =>
         (await whisper.transcribeData(pcm, { language: 'auto' }).promise)
           .result;
     } else {
-      const parakeet = await initParakeet({
-        filePath: modelPath,
-        useGpu: true,
-      });
+      const parakeet = await initParakeet(
+        { filePath: modelPath, useGpu: true },
+        gpu,
+      );
       model = parakeet;
       transcribe = async (pcm) =>
         (await parakeet.transcribeData(pcm).promise).result;

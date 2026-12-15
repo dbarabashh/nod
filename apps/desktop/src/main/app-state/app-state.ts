@@ -1,4 +1,5 @@
 import type { AppState, ChosenModels } from '../../shared/ipc.ts';
+import { isVersion } from '../updates/version.ts';
 
 export const defaultAppState: AppState = {
   onboardingCompleted: false,
@@ -7,6 +8,7 @@ export const defaultAppState: AppState = {
   checkForUpdates: true,
   testUpdates: false,
   chosenModels: { speech: null, summary: null },
+  speechGpuFailedIn: null,
 };
 
 const maxQuietApps = 100;
@@ -19,6 +21,10 @@ function modelId(raw: unknown, kind: keyof ChosenModels): string | null {
   const id =
     typeof raw === 'object' && raw !== null ? field(raw, kind) : undefined;
   return typeof id === 'string' && /^[a-z0-9.-]{1,64}$/.test(id) ? id : null;
+}
+
+function appVersion(raw: unknown): string | null {
+  return typeof raw === 'string' && isVersion(raw) ? raw : null;
 }
 
 export function parseAppState(raw: unknown): AppState {
@@ -36,6 +42,7 @@ export function parseAppState(raw: unknown): AppState {
       speech: modelId(chosen, 'speech'),
       summary: modelId(chosen, 'summary'),
     },
+    speechGpuFailedIn: appVersion(field(raw, 'speechGpuFailedIn')),
     quietMeetingApps: Array.isArray(quiet)
       ? [
           ...new Set(

@@ -9,6 +9,7 @@ const fresh = {
   checkForUpdates: true,
   testUpdates: false,
   chosenModels: { speech: null, summary: null },
+  speechGpuFailedIn: null,
 };
 
 describe('parseAppState', () => {
@@ -28,6 +29,19 @@ describe('parseAppState', () => {
   it('accepts only a real true, so a damaged value never skips onboarding', () => {
     for (const value of ['true', 1, 'yes', {}]) {
       assert.deepEqual(parseAppState({ onboardingCompleted: value }), fresh);
+    }
+  });
+
+  it('remembers the version in which the speech GPU failed', () => {
+    assert.deepEqual(parseAppState({ speechGpuFailedIn: '0.4.2' }), {
+      ...fresh,
+      speechGpuFailedIn: '0.4.2',
+    });
+  });
+
+  it('ignores a damaged GPU failure version', () => {
+    for (const value of [42, true, '', '0.4.2/../x', 'v0.4.2', '0.4', '...']) {
+      assert.deepEqual(parseAppState({ speechGpuFailedIn: value }), fresh);
     }
   });
 

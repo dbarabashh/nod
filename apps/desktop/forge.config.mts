@@ -174,8 +174,19 @@ async function signDmg(dmg: string, identity: string, credentials?: Notary) {
   }
 }
 
-const nativeModules = [
-  { name: '@fugood/whisper.node', binary: '@fugood/node-whisper' },
+// Linux speech runs on the Vulkan build (src/main/transcription/gpu.ts), and
+// whisper.node drops to the default build where libvulkan is missing, so both
+// ship.
+const nativeModules: Array<{
+  name: string;
+  binary: string;
+  linuxVariants?: string[];
+}> = [
+  {
+    name: '@fugood/whisper.node',
+    binary: '@fugood/node-whisper',
+    linuxVariants: ['vulkan'],
+  },
   { name: '@fugood/llama.node', binary: '@fugood/node-llama' },
 ];
 
@@ -188,7 +199,7 @@ async function copyNativeModules(
   arch: string,
 ) {
   const target = (name: string) => path.join(buildPath, 'node_modules', name);
-  for (const { name, binary } of nativeModules) {
+  for (const { name, binary, linuxVariants } of nativeModules) {
     const source = requirePackageDir(name, import.meta.url);
     await cp(
       path.join(source, 'package.json'),
@@ -199,16 +210,22 @@ async function copyNativeModules(
       filter: (file) => !file.endsWith('.ts') && !file.endsWith('.mjs'),
     });
     const platformBinary = `${binary}-${platform}-${arch}`;
-    const binarySource = packageDir(
+    const variants = platform === 'linux' ? (linuxVariants ?? []) : [];
+    for (const shipped of [
       platformBinary,
-      path.join(source, 'package.json'),
-    );
-    if (binarySource === undefined) {
-      throw new Error(
-        `${platformBinary} is not installed; pnpm installs only the host's build, so package on a ${platform}-${arch} machine.`,
+      ...variants.map((variant) => `${platformBinary}-${variant}`),
+    ]) {
+      const binarySource = packageDir(
+        shipped,
+        path.join(source, 'package.json'),
       );
+      if (binarySource === undefined) {
+        throw new Error(
+          `${shipped} is not installed; pnpm installs only the host's build, so package on a ${platform}-${arch} machine.`,
+        );
+      }
+      await cp(binarySource, target(shipped), { recursive: true });
     }
-    await cp(binarySource, target(platformBinary), { recursive: true });
   }
 }
 

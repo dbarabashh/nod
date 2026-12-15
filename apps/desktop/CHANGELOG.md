@@ -15,6 +15,9 @@ publishes that section as the release notes.
   when its transcript has fallen more than a minute behind.
 - A meeting can be saved as a Markdown file, with its title, date, summary
   and transcript: Download .md, next to Copy transcript.
+- On Linux, transcription runs on the graphics card through Vulkan, so a
+  laptop with a slow processor keeps up with the conversation. Where Vulkan
+  isn't available or fails, Nod goes back to the processor by itself.
 - Electron 45.6.1, with the latest security fixes from Chromium 156 and
   Node.js 24.23.
 

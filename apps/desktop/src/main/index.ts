@@ -66,7 +66,9 @@ import { createArrivedSummaries } from './meetings/arrived-summaries.ts';
 import { createBacklog, timeLeft } from './meetings/backlog.ts';
 import { createQuitGuard } from './meetings/quit-guard.ts';
 import { createMeetingSession } from './meetings/session.ts';
+import { speechGpu } from './transcription/gpu.ts';
 import { createTranscriber } from './transcription/service.ts';
+import { forkWorker } from './transcription/worker-process.ts';
 import { createMeetingStore } from './meetings/store.ts';
 import { createModelManager } from './models/manager.ts';
 import { open, seal } from '@nod/core/crypto';
@@ -590,7 +592,8 @@ app.whenReady().then(async () => {
       }
     },
   });
-  void appState.read().then(applySuggestionSettings);
+  const startState = appState.read();
+  void startState.then(applySuggestionSettings);
   const modelsChanged = broadcastModels();
   const models = createModelManager({
     catalog: modelCatalog,
@@ -610,7 +613,17 @@ app.whenReady().then(async () => {
   });
   registerModelsIpc(appUrl, models);
   const transcriber = createTranscriber({
-    workerPath: path.join(__dirname, 'transcriber.cjs'),
+    fork: (gpu) => forkWorker(path.join(__dirname, 'transcriber.cjs'), gpu),
+    gpu: speechGpu(
+      process.platform,
+      (await startState).speechGpuFailedIn,
+      app.getVersion(),
+    ),
+    onGpuFailed: () => {
+      appState
+        .update({ speechGpuFailedIn: app.getVersion() })
+        .catch(() => undefined);
+    },
     onLines: (meetingId, lines) => {
       recorder.appendLines(meetingId, lines).catch(() => undefined);
     },
