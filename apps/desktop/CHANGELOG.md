@@ -20,6 +20,9 @@ publishes that section as the release notes.
 - On Linux, transcription runs on the graphics card through Vulkan, so a
   laptop with a slow processor keeps up with the conversation. Where Vulkan
   isn't available or fails, Nod goes back to the processor by itself.
+- A meeting's summary no longer slows down the next recording. Summaries are
+  written only while nothing is recorded: one that is still being written
+  when a new meeting starts stops, and starts again once that meeting ends.
 - Electron 45.6.1, with the latest security fixes from Chromium 156 and
   Node.js 24.23.
 
