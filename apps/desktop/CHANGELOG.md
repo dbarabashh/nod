@@ -6,6 +6,8 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-15
+
 - Quitting Nod no longer cuts off the end of a transcript. On a computer
   that transcribes slower than people talk, which is often the case on Linux,
   the last minutes of a meeting are still being written after you stop. Nod
