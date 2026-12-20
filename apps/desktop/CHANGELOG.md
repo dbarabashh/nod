@@ -6,6 +6,8 @@ publishes that section as the release notes.
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-20
+
 - A recording you forgot to stop now pauses by itself. When nobody has
   spoken for 15 minutes, on your side or the other, Nod warns for a minute
   and then pauses; speech or Keep recording on the warning keeps it going. A
