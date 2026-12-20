@@ -10,6 +10,7 @@ import {
   IpcEvent,
   pcmSampleRate,
   type MeetingPart,
+  type SilenceWarning,
   type Speaker,
   type TranscriptBacklog,
   type WidgetDragPhase,
@@ -101,6 +102,7 @@ export function registerRecordingIpc(options: {
   saveText: (fileName: string, text: string) => Promise<boolean>;
   capture: CapturePage<WebContents>;
   backlog: () => TranscriptBacklog[];
+  silence: { warning: () => SilenceWarning | null; keep: () => void };
 }): void {
   const {
     appUrl,
@@ -114,6 +116,7 @@ export function registerRecordingIpc(options: {
     saveText,
     capture,
     backlog,
+    silence,
   } = options;
   handleFromApp(appUrl, IpcChannel.listMeetings, recorder.list);
   handleFromApp(appUrl, IpcChannel.getMeeting, (id) =>
@@ -143,6 +146,8 @@ export function registerRecordingIpc(options: {
   });
   handleFromApp(appUrl, IpcChannel.getRecording, recorder.state);
   handleFromApp(appUrl, IpcChannel.getTranscriptBacklog, backlog);
+  handleFromApp(appUrl, IpcChannel.getSilenceWarning, silence.warning);
+  handleFromApp(appUrl, IpcChannel.keepRecording, silence.keep);
   // The page that starts or resumes a recording is the one capturing it.
   const capturedBy = async (page: WebContents, begin: () => Promise<void>) => {
     const undo = capture.claim(page);
@@ -257,6 +262,10 @@ export function registerRecordingIpc(options: {
       transcriber.audio(speaker, samples);
     }
   });
+}
+
+export function broadcastSilenceWarning(warning: SilenceWarning | null): void {
+  broadcast(IpcEvent.onSilenceWarning, warning);
 }
 
 export function broadcastBacklog(backlog: TranscriptBacklog[]): void {

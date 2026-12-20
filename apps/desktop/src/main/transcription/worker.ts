@@ -17,7 +17,11 @@ import {
   append,
   drainSpeech,
   emptyBuffer,
+  heardAfter,
+  quietMs,
+  startHearing,
   type AudioBuffer,
+  type Heard,
 } from '@nod/core/transcription';
 import { ignoreClosedOutput } from '../closed-output.ts';
 import { backlogChanges } from './backlog.ts';
@@ -52,12 +56,15 @@ type Stream = {
   buffer: AudioBuffer;
   unprocessedMs: number;
   doneMs: number;
+  audioAt: number | null;
+  heard: Heard;
 };
 
 let engine: Engine | null = null;
 let streams = new Map<Speaker, Stream>();
 const finishing = new Set<Stream>();
 let reported = new Map<string, number>();
+let reportedQuiet: number | null = null;
 let backlogTimer: ReturnType<typeof setInterval> | null = null;
 const unsent = new Map<string, TranscriptLine[]>();
 let lineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -95,12 +102,15 @@ function queueLine(meetingId: string, line: TranscriptLine) {
   lineTimer ??= setTimeout(sendLines, lineBatchMs);
 }
 
+// Also on the timer: with no audio arriving nothing is drained, and the last
+// quiet reported would stand for good.
 function reportBacklog() {
+  reportQuiet();
   const live = [...streams.values(), ...finishing];
   const { changes, reported: next } = backlogChanges(
     live.map((stream) => ({
       meetingId: stream.meetingId,
-      endMs: stream.buffer.baseMs + stream.buffer.samples / samplesPerMs,
+      endMs: endMs(stream),
       doneMs: Math.max(stream.buffer.baseMs, stream.doneMs),
     })),
     reported,
@@ -112,6 +122,35 @@ function reportBacklog() {
   if (live.length === 0 && reported.size === 0 && backlogTimer !== null) {
     clearInterval(backlogTimer);
     backlogTimer = null;
+  }
+}
+
+function endMs(stream: Stream): number {
+  return stream.buffer.baseMs + stream.buffer.samples / samplesPerMs;
+}
+
+function reportQuiet() {
+  const [first] = streams.values();
+  if (!first) {
+    return;
+  }
+  const now = performance.now();
+  const quiet = quietMs(
+    [...streams.values()].flatMap((stream) =>
+      stream.audioAt === null
+        ? []
+        : [
+            {
+              ...stream.heard,
+              receivedMs: endMs(stream),
+              idleMs: now - stream.audioAt,
+            },
+          ],
+    ),
+  );
+  if (quiet !== reportedQuiet) {
+    reportedQuiet = quiet;
+    post({ type: 'quiet', segment: first.segment, quietMs: quiet });
   }
 }
 
@@ -191,11 +230,27 @@ async function drain(stream: Stream, final: boolean): Promise<void> {
       final,
       newId: randomUUID,
       engine: current && {
-        detectSpeech: async (audio) =>
-          (await current.vad.detectSpeechData(audio.buffer)).map((segment) => ({
-            startMs: segment.t0 * 10,
-            endMs: segment.t1 * 10,
-          })),
+        detectSpeech: async (audio) => {
+          const baseMs = stream.buffer.baseMs;
+          const speech = (await current.vad.detectSpeechData(audio.buffer)).map(
+            (segment) => ({
+              startMs: segment.t0 * 10,
+              endMs: segment.t1 * 10,
+            }),
+          );
+          stream.heard = heardAfter(
+            stream.heard,
+            baseMs,
+            audio.length / samplesPerMs,
+            speech,
+          );
+          // Before the speech is transcribed, which can take a while, so a
+          // warning about silence goes as soon as someone is heard.
+          if (streams.get(stream.speaker) === stream) {
+            reportQuiet();
+          }
+          return speech;
+        },
         transcribe: (pcm) => current.transcribe(pcm.buffer),
       },
       onLine: async (line) => {
@@ -205,6 +260,9 @@ async function drain(stream: Stream, final: boolean): Promise<void> {
     });
   } finally {
     sendLines();
+    if (streams.get(stream.speaker) === stream) {
+      reportQuiet();
+    }
   }
 }
 
@@ -336,9 +394,12 @@ function handle(request: WorkerRequest) {
             buffer: emptyBuffer(request.offsetMs),
             unprocessedMs: 0,
             doneMs: request.offsetMs,
+            audioAt: null,
+            heard: startHearing(request.offsetMs),
           },
         ]),
       );
+      reportedQuiet = null;
       watchBacklog();
       void transcription(() =>
         loadEngine(request.engine, request.modelPath, request.vadPath),
@@ -359,6 +420,7 @@ function handle(request: WorkerRequest) {
         return;
       }
       append(stream.buffer, request.samples);
+      stream.audioAt = performance.now();
       stream.unprocessedMs += request.samples.length / samplesPerMs;
       if (stream.unprocessedMs >= processEveryMs) {
         stream.unprocessedMs = 0;

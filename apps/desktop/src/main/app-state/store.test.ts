@@ -18,6 +18,7 @@ describe('createAppStateStore', () => {
       onboardingCompleted: false,
       suggestMeetings: true,
       quietMeetingApps: [],
+      pauseAfterSilenceMinutes: 15,
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },
@@ -31,6 +32,7 @@ describe('createAppStateStore', () => {
       onboardingCompleted: true,
       suggestMeetings: true,
       quietMeetingApps: [],
+      pauseAfterSilenceMinutes: 15,
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },
@@ -38,7 +40,7 @@ describe('createAppStateStore', () => {
     });
     assert.equal(
       await readFile(file, 'utf8'),
-      '{"onboardingCompleted":true,"suggestMeetings":true,"quietMeetingApps":[],"checkForUpdates":true,"testUpdates":false,"chosenModels":{"speech":null,"summary":null},"speechGpuFailedIn":null}',
+      '{"onboardingCompleted":true,"suggestMeetings":true,"quietMeetingApps":[],"pauseAfterSilenceMinutes":15,"checkForUpdates":true,"testUpdates":false,"chosenModels":{"speech":null,"summary":null},"speechGpuFailedIn":null}',
     );
   });
 
@@ -54,6 +56,7 @@ describe('createAppStateStore', () => {
           onboardingCompleted: true,
           suggestMeetings: true,
           quietMeetingApps: [],
+          pauseAfterSilenceMinutes: 15,
           checkForUpdates: true,
           testUpdates: false,
           chosenModels: { speech: null, summary: null },
@@ -63,6 +66,7 @@ describe('createAppStateStore', () => {
           onboardingCompleted: true,
           suggestMeetings: true,
           quietMeetingApps: [],
+          pauseAfterSilenceMinutes: 15,
           checkForUpdates: true,
           testUpdates: false,
           chosenModels: { speech: null, summary: null },
@@ -79,6 +83,7 @@ describe('createAppStateStore', () => {
       onboardingCompleted: false,
       suggestMeetings: true,
       quietMeetingApps: [],
+      pauseAfterSilenceMinutes: 15,
       checkForUpdates: true,
       testUpdates: false,
       chosenModels: { speech: null, summary: null },

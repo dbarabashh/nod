@@ -5,6 +5,7 @@ import { App } from './app.tsx';
 import {
   MeetingSuggestion,
   RecordingWidget,
+  SilenceWarning,
 } from './features/recording/index.ts';
 
 const view =
@@ -12,7 +13,9 @@ const view =
     ? 'widget'
     : window.location.hash === '#suggestion'
       ? 'suggestion'
-      : 'main';
+      : window.location.hash === '#silence'
+        ? 'silence'
+        : 'main';
 document.documentElement.dataset.platform = window.api.platform;
 document.documentElement.dataset.window = view;
 
@@ -27,6 +30,8 @@ createRoot(root).render(
       <RecordingWidget />
     ) : view === 'suggestion' ? (
       <MeetingSuggestion />
+    ) : view === 'silence' ? (
+      <SilenceWarning />
     ) : (
       <App />
     )}

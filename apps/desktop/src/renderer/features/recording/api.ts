@@ -3,6 +3,7 @@ import type {
   MeetingSuggestion,
   ModelInfo,
   RecordingState,
+  SilenceWarning,
   Speaker,
   TranscriptBacklog,
   WidgetDragPhase,
@@ -30,6 +31,26 @@ export function onTranscriptBacklog(
   callback: (backlog: TranscriptBacklog[]) => void,
 ): () => void {
   return window.api.onTranscriptBacklog(callback);
+}
+
+export function getSilenceWarning(): Promise<SilenceWarning | null> {
+  return window.api.getSilenceWarning();
+}
+
+export function onSilenceWarning(
+  callback: (warning: SilenceWarning | null) => void,
+): () => void {
+  return window.api.onSilenceWarning(callback);
+}
+
+export function keepRecording(): Promise<void> {
+  return window.api.keepRecording();
+}
+
+export function setPauseAfterSilence(
+  minutes: number | null,
+): Promise<AppState> {
+  return window.api.setPauseAfterSilence(minutes);
 }
 
 export function startRecording(title: string): Promise<void> {

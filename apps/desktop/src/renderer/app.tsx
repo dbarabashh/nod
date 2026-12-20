@@ -14,6 +14,7 @@ import {
   MeetingRecordingActions,
   TranscriptBacklogNote,
   RecordButton,
+  PauseAfterSilenceSetting,
   SuggestMeetingsSetting,
 } from './features/recording/index.ts';
 import { SettingsView } from './features/settings/index.ts';
@@ -179,6 +180,7 @@ function Shell() {
               <>
                 <AudioAccessPanel />
                 <SuggestMeetingsSetting />
+                <PauseAfterSilenceSetting />
               </>
             }
             transcription={<ModelsPanel kind="speech" />}

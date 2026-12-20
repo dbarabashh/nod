@@ -47,6 +47,9 @@ export function createTranscriber(options: {
   onGpuFailed: () => void;
   onLines: (meetingId: string, lines: TranscriptLine[]) => void;
   onBacklog: (meetingId: string, leftMs: number) => void;
+  // How long nobody has spoken in the meeting being recorded, or null when
+  // that isn't known.
+  onQuiet: (meetingId: string, quietMs: number | null) => void;
   onFailure: (
     meetingId: string,
     trouble: TranscriptionTrouble,
@@ -54,7 +57,7 @@ export function createTranscriber(options: {
     current: boolean,
   ) => void;
 }): Transcriber {
-  const { fork, onGpuFailed, onLines, onBacklog, onFailure } = options;
+  const { fork, onGpuFailed, onLines, onBacklog, onQuiet, onFailure } = options;
   let gpu = options.gpu;
   const behind = new Set<string>();
   let worker: WorkerProcess | null = null;
@@ -105,6 +108,12 @@ export function createTranscriber(options: {
           behind.delete(event.meetingId);
         }
         onBacklog(event.meetingId, event.leftMs);
+        return;
+      }
+      if (event.type === 'quiet') {
+        if (listening?.segment === event.segment) {
+          onQuiet(listening.meetingId, event.quietMs);
+        }
         return;
       }
       if (event.type === 'trouble') {

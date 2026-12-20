@@ -231,7 +231,8 @@
     }
   }
 
-  :root[data-window='suggestion'] body {
+  :root[data-window='suggestion'] body,
+  :root[data-window='silence'] body {
     background-color: var(--color-surface);
   }
 
@@ -384,7 +385,8 @@
     }
   }
 
-  .suggest-meetings {
+  .suggest-meetings,
+  .pause-after-silence {
     display: grid;
     gap: var(--space-2);
     margin-block-start: var(--space-6);
@@ -400,7 +402,8 @@
     font-size: var(--text-md);
   }
 
-  .suggest-meetings__note {
+  .suggest-meetings__note,
+  .pause-after-silence__note {
     color: var(--color-text-muted);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
