@@ -46,6 +46,7 @@ import { broadcastModels, registerModelsIpc } from './ipc/models.ts';
 import {
   broadcastBacklog,
   broadcastRecording,
+  broadcastSilenceWarning,
   registerRecordingIpc,
 } from './ipc/recording.ts';
 import { broadcastSync, registerSyncIpc } from './ipc/sync.ts';
@@ -66,6 +67,10 @@ import { createArrivedSummaries } from './meetings/arrived-summaries.ts';
 import { createBacklog, timeLeft } from './meetings/backlog.ts';
 import { createQuitGuard } from './meetings/quit-guard.ts';
 import { createMeetingSession } from './meetings/session.ts';
+import {
+  createSilencePause,
+  silencePauseNote,
+} from './meetings/silence-pause.ts';
 import { speechGpu } from './transcription/gpu.ts';
 import { createTranscriber } from './transcription/service.ts';
 import { forkWorker } from './transcription/worker-process.ts';
@@ -86,6 +91,7 @@ import {
   openRecordingWidget,
 } from './windows/recording-widget.ts';
 import { openSuggestionWindow } from './windows/meeting-suggestion.ts';
+import { createSilenceWarningWindow } from './windows/silence-warning.ts';
 import { createSuggestionWindowControl } from './meeting-detection/suggestion-window.ts';
 import { createSyncController } from './sync/controller.ts';
 import { createSharingController } from './sharing/controller.ts';
@@ -196,6 +202,8 @@ const finishingShownMs = 10_000;
 
 let mainWindow: BrowserWindow | null = null;
 let widget: BrowserWindow | null = null;
+let pauseAfterSilenceMs: number | null = null;
+let pauseBecause = (_id: string, _reason: string) => Promise.resolve();
 let pauseRecording = () => recorder.pause();
 let transcribing = () => false;
 let transcribed = () => Promise.resolve();
@@ -339,6 +347,7 @@ const recorder = createRecorder({
   onChange: () => {
     broadcastRecording(recorder);
     syncWidget();
+    silencePause.recordingChanged();
     if (recording() !== wasRecording) {
       wasRecording = recording();
       meetingDetection.refresh();
@@ -349,6 +358,21 @@ const recorder = createRecorder({
   },
 });
 let wasRecording = false;
+const showSilenceWarning = createSilenceWarningWindow(appUrl);
+
+const silencePause = createSilencePause({
+  pauseAfterMs: () => pauseAfterSilenceMs,
+  recording: () => {
+    const state = recorder.state();
+    return state.status === 'recording' ? state.meetingId : null;
+  },
+  pause: (id, pausedAfterMs) =>
+    pauseBecause(id, silencePauseNote(pausedAfterMs)),
+  onWarning: (warning) => {
+    broadcastSilenceWarning(warning);
+    showSilenceWarning(warning);
+  },
+});
 
 const suggestionWindow = createSuggestionWindowControl({
   open: () => openSuggestionWindow(appUrl),
@@ -531,14 +555,20 @@ app.whenReady().then(async () => {
   const displayCapture = createDisplayCaptureGate(Date.now, 5000);
   secureSession(session.defaultSession, appUrl, displayCapture);
   registerAudioAccessIpc(appUrl, displayCapture);
-  const applySuggestionSettings = (state: AppState) =>
+  const applySettings = (state: AppState) => {
     meetingDetection.setSettings({
       enabled: state.suggestMeetings,
       quiet: state.quietMeetingApps,
     });
+    pauseAfterSilenceMs =
+      state.pauseAfterSilenceMinutes === null
+        ? null
+        : state.pauseAfterSilenceMinutes * 60_000;
+    silencePause.settingsChanged();
+  };
   const appState = createAppStateStore(
     path.join(app.getPath('userData'), 'app-state.json'),
-    applySuggestionSettings,
+    applySettings,
   );
   registerAppStateIpc(appUrl, appState);
   const updater = createUpdater({
@@ -593,7 +623,7 @@ app.whenReady().then(async () => {
     },
   });
   const startState = appState.read();
-  void startState.then(applySuggestionSettings);
+  void startState.then(applySettings);
   const modelsChanged = broadcastModels();
   const models = createModelManager({
     catalog: modelCatalog,
@@ -628,6 +658,7 @@ app.whenReady().then(async () => {
       recorder.appendLines(meetingId, lines).catch(() => undefined);
     },
     onBacklog: backlog.report,
+    onQuiet: silencePause.report,
     onFailure: (meetingId, trouble, message, current) =>
       meetingSession.transcriptionFailed(meetingId, trouble, message, current),
   });
@@ -645,6 +676,7 @@ app.whenReady().then(async () => {
         : null,
   });
   pauseRecording = meetingSession.pause;
+  pauseBecause = meetingSession.pauseBecause;
   transcribing = meetingSession.transcribing;
   transcribed = meetingSession.transcribed;
   const arrivedSummaries = createArrivedSummaries({
@@ -698,6 +730,7 @@ app.whenReady().then(async () => {
     },
     capture: capturePage,
     backlog: backlog.list,
+    silence: silencePause,
   });
   registerMeetingImportIpc(
     appUrl,

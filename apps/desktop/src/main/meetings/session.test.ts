@@ -323,6 +323,34 @@ describe('createMeetingSession', () => {
     );
   });
 
+  it('pauses the named meeting with the reason, and leaves it resumable', async () => {
+    const { recorder, session, calls } = setup();
+    await recorder.load();
+    await session.start('A');
+    calls.length = 0;
+    await session.pauseBecause('m1', 'Paused after silence.');
+    await settle();
+    assert.deepEqual(calls, ['flush']);
+    assert.equal(recorder.state().status, 'idle');
+    assert.equal(recorder.detail('m1').problem, 'Paused after silence.');
+    assert.equal(recorder.transcriptOf('m1')?.finishedAt, null);
+    await session.resume('m1');
+    assert.equal(recorder.state().status, 'recording');
+    assert.equal(recorder.detail('m1').problem, null);
+  });
+
+  it('leaves another meeting recording when asked to pause one that is not', async () => {
+    const { recorder, session, calls } = setup();
+    await recorder.load();
+    await session.start('A');
+    calls.length = 0;
+    await session.pauseBecause('m0', 'Paused after silence.');
+    await settle();
+    assert.deepEqual(calls, []);
+    assert.equal(recorder.state().status, 'recording');
+    assert.equal(recorder.detail('m1').problem, null);
+  });
+
   it('pauses at once when the speech model can’t be loaded, without retrying', async () => {
     const { recorder, session, calls } = setup();
     await recorder.load();

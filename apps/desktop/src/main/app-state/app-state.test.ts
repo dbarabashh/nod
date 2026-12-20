@@ -6,6 +6,7 @@ const fresh = {
   onboardingCompleted: false,
   suggestMeetings: true,
   quietMeetingApps: [],
+  pauseAfterSilenceMinutes: 15,
   checkForUpdates: true,
   testUpdates: false,
   chosenModels: { speech: null, summary: null },
@@ -111,5 +112,28 @@ describe('parseAppState', () => {
       parseAppState({ quietMeetingApps: 'zoom' }).quietMeetingApps,
       [],
     );
+  });
+
+  it('pauses after 15 minutes of silence unless another offered time, or never, was chosen', () => {
+    assert.equal(parseAppState({}).pauseAfterSilenceMinutes, 15);
+    assert.equal(
+      parseAppState({ pauseAfterSilenceMinutes: 30 }).pauseAfterSilenceMinutes,
+      30,
+    );
+    assert.equal(
+      parseAppState({ pauseAfterSilenceMinutes: null })
+        .pauseAfterSilenceMinutes,
+      null,
+    );
+  });
+
+  it('falls back to 15 minutes for a time that was never offered', () => {
+    for (const value of [0, 1, -5, 7.5, '10', true, 100_000]) {
+      assert.equal(
+        parseAppState({ pauseAfterSilenceMinutes: value })
+          .pauseAfterSilenceMinutes,
+        15,
+      );
+    }
   });
 });

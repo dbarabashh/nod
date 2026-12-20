@@ -27,6 +27,8 @@ const api: AppApi = {
     ipcRenderer.invoke(IpcChannel.setSuggestMeetings, enabled),
   clearQuietMeetingApps: () =>
     ipcRenderer.invoke(IpcChannel.clearQuietMeetingApps),
+  setPauseAfterSilence: (minutes) =>
+    ipcRenderer.invoke(IpcChannel.setPauseAfterSilence, minutes),
   setCheckForUpdates: (enabled) =>
     ipcRenderer.invoke(IpcChannel.setCheckForUpdates, enabled),
   setTestUpdates: (enabled) =>
@@ -84,6 +86,8 @@ const api: AppApi = {
   getRecording: () => ipcRenderer.invoke(IpcChannel.getRecording),
   getTranscriptBacklog: () =>
     ipcRenderer.invoke(IpcChannel.getTranscriptBacklog),
+  getSilenceWarning: () => ipcRenderer.invoke(IpcChannel.getSilenceWarning),
+  keepRecording: () => ipcRenderer.invoke(IpcChannel.keepRecording),
   startRecording: (title) =>
     ipcRenderer.invoke(IpcChannel.startRecording, title),
   resumeRecording: (id) => ipcRenderer.invoke(IpcChannel.resumeRecording, id),
@@ -103,6 +107,8 @@ const api: AppApi = {
     subscribe(IpcEvent.onRecordingLevel, callback),
   onTranscriptBacklog: (callback) =>
     subscribe(IpcEvent.onTranscriptBacklog, callback),
+  onSilenceWarning: (callback) =>
+    subscribe(IpcEvent.onSilenceWarning, callback),
   getSyncState: () => ipcRenderer.invoke(IpcChannel.getSyncState),
   createRecoveryPhrase: () =>
     clicked(() => ipcRenderer.invoke(IpcChannel.createRecoveryPhrase)),

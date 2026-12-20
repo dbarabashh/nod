@@ -14,6 +14,7 @@ type FakeWorker = {
 function harness(gpu: SpeechGpu) {
   const workers: FakeWorker[] = [];
   const failures: string[] = [];
+  const quiet: string[] = [];
   let gpuFailures = 0;
   const fork = (workerGpu: SpeechGpu): WorkerProcess => {
     let message: (event: WorkerEvent) => void = () => {};
@@ -47,6 +48,9 @@ function harness(gpu: SpeechGpu) {
     },
     onLines: () => {},
     onBacklog: () => {},
+    onQuiet: (meetingId, quietMs) => {
+      quiet.push(`${meetingId} ${String(quietMs)}`);
+    },
     onFailure: (meetingId, trouble, message, current) => {
       failures.push(`${meetingId} ${trouble} ${message} ${String(current)}`);
     },
@@ -62,6 +66,7 @@ function harness(gpu: SpeechGpu) {
     start,
     workers,
     failures,
+    quiet,
     gpuFailures: () => gpuFailures,
   };
 }
@@ -251,5 +256,29 @@ describe('createTranscriber summaries', () => {
     summaryWorkers(run)[0]?.exit();
     await assert.rejects(summary, { message: 'Summary stopped unexpectedly' });
     assert.equal(summaryWorkers(run).length, 1);
+  });
+});
+
+describe('createTranscriber hearing silence', () => {
+  it('passes on the quiet of the recording it is listening to', () => {
+    const { start, workers, quiet } = harness('default');
+    start();
+    workers[0]?.emit({ type: 'quiet', segment: 1, quietMs: 42_000 });
+    workers[0]?.emit({ type: 'quiet', segment: 1, quietMs: null });
+    assert.deepEqual(quiet, ['m1 42000', 'm1 null']);
+  });
+
+  it('drops quiet reported for a recording that has stopped or was replaced', async () => {
+    const { transcriber, start, workers, quiet } = harness('default');
+    start();
+    const flushed = transcriber.flush();
+    workers[0]?.emit({ type: 'quiet', segment: 1, quietMs: 900_000 });
+    workers[0]?.emit({ type: 'flushed', requestId: 1 });
+    await flushed;
+    start();
+    workers[0]?.emit({ type: 'quiet', segment: 1, quietMs: 900_000 });
+    assert.deepEqual(quiet, []);
+    workers[0]?.emit({ type: 'quiet', segment: 2, quietMs: 3_000 });
+    assert.deepEqual(quiet, ['m1 3000']);
   });
 });

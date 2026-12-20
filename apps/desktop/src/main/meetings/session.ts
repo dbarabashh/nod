@@ -20,6 +20,8 @@ export type MeetingSession = {
   start: (title: string) => Promise<void>;
   resume: (id: string) => Promise<void>;
   pause: () => Promise<void>;
+  // Pauses that meeting if it is the one recording, and says why on it.
+  pauseBecause: (id: string, reason: string) => Promise<void>;
   finish: (id: string) => Promise<void>;
   // With `expected`, the summary is saved only if the meeting's summary is
   // still that one when the model is done, so a summary another device wrote
@@ -273,6 +275,7 @@ export function createMeetingSession(options: {
       const { flushed } = await exclusive(stop);
       await flushed;
     },
+    pauseBecause: (id, reason) => exclusive(() => halt(id, reason)),
     finish: async (id) => {
       const done = () => {
         const left = (finishing.get(id) ?? 1) - 1;

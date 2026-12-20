@@ -29,6 +29,7 @@ export type WorkerEvent =
   | { type: 'lines'; meetingId: string; lines: TranscriptLine[] }
   | { type: 'flushed'; requestId: number }
   | { type: 'backlog'; meetingId: string; leftMs: number }
+  | { type: 'quiet'; segment: number; quietMs: number | null }
   | { type: 'summary'; requestId: number; text: string; title: string }
   | { type: 'failed'; requestId: number; message: string }
   | {

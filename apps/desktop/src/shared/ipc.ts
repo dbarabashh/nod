@@ -97,6 +97,13 @@ export type RecordingState =
       previousMs: number;
     };
 
+// Nobody has spoken for a while, so the recording pauses after this long
+// unless someone speaks or the person keeps it going.
+export type SilenceWarning = { meetingId: string; pauseInMs: number };
+
+export const pauseAfterSilenceChoices = [5, 10, 15, 30];
+export const defaultPauseAfterSilenceMinutes = 15;
+
 // How much of a meeting's audio is still waiting to be transcribed: behind
 // while it records, and the rest of it once it has stopped.
 export type TranscriptBacklog = { meetingId: string; leftMs: number };
@@ -301,6 +308,8 @@ export type AppState = {
   onboardingCompleted: boolean;
   suggestMeetings: boolean;
   quietMeetingApps: string[];
+  // Null when recordings are never paused for silence.
+  pauseAfterSilenceMinutes: number | null;
   checkForUpdates: boolean;
   testUpdates: boolean;
   chosenModels: ChosenModels;
@@ -326,6 +335,7 @@ export const IpcEvent = {
   onRecordingChanged: 'recording:changed',
   onRecordingLevel: 'recording:level',
   onTranscriptBacklog: 'recording:transcript-backlog',
+  onSilenceWarning: 'recording:silence-warning',
   onSyncChanged: 'sync:changed',
   onMcpChanged: 'mcp:changed',
   onMeetingSuggestion: 'meeting-suggestion:changed',
@@ -344,6 +354,7 @@ export const IpcChannel = {
   completeOnboarding: 'app-state:complete-onboarding',
   setSuggestMeetings: 'app-state:set-suggest-meetings',
   clearQuietMeetingApps: 'app-state:clear-quiet-meeting-apps',
+  setPauseAfterSilence: 'app-state:set-pause-after-silence',
   setCheckForUpdates: 'app-state:set-check-for-updates',
   setTestUpdates: 'app-state:set-test-updates',
   getUpdateState: 'updates:get',
@@ -378,6 +389,8 @@ export const IpcChannel = {
   sendRecordingAudio: 'recording:send-audio',
   getRecording: 'recording:get',
   getTranscriptBacklog: 'recording:get-transcript-backlog',
+  getSilenceWarning: 'recording:get-silence-warning',
+  keepRecording: 'recording:keep',
   startRecording: 'recording:start',
   resumeRecording: 'recording:resume',
   pauseRecording: 'recording:pause',
@@ -433,6 +446,7 @@ export type AppApi = {
   completeOnboarding: () => Promise<AppState>;
   setSuggestMeetings: (enabled: boolean) => Promise<AppState>;
   clearQuietMeetingApps: () => Promise<AppState>;
+  setPauseAfterSilence: (minutes: number | null) => Promise<AppState>;
   setCheckForUpdates: (enabled: boolean) => Promise<AppState>;
   setTestUpdates: (enabled: boolean) => Promise<AppState>;
   getUpdateState: () => Promise<UpdateState>;
@@ -480,6 +494,8 @@ export type AppApi = {
   sendRecordingAudio: (speaker: Speaker, samples: Int16Array) => void;
   getRecording: () => Promise<RecordingState>;
   getTranscriptBacklog: () => Promise<TranscriptBacklog[]>;
+  getSilenceWarning: () => Promise<SilenceWarning | null>;
+  keepRecording: () => Promise<void>;
   startRecording: (title: string) => Promise<void>;
   resumeRecording: (id: string) => Promise<void>;
   pauseRecording: () => Promise<void>;
@@ -493,6 +509,9 @@ export type AppApi = {
   ) => () => void;
   onRecordingChanged: (callback: (state: RecordingState) => void) => () => void;
   onRecordingLevel: (callback: (level: number) => void) => () => void;
+  onSilenceWarning: (
+    callback: (warning: SilenceWarning | null) => void,
+  ) => () => void;
   onTranscriptBacklog: (
     callback: (backlog: TranscriptBacklog[]) => void,
   ) => () => void;

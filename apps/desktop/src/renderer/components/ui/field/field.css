@@ -77,6 +77,8 @@
 
   &:is(select) {
     inline-size: auto;
+    max-inline-size: 100%;
+    justify-self: start;
     cursor: default;
   }
 
