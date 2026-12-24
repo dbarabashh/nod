@@ -40,16 +40,25 @@ patchedDependencies:
 
 # Security fixes for packages that the tools pull in (Forge, Expo CLI, Metro),
 # until their parents depend on the fixed versions themselves. Each stays on
-# the major its parent asks for, except minimatch: no 10.x has the fix, and
-# its users here (@electron/asar, glob 13, @expo/fingerprint) only call
-# `minimatch()` and `Minimatch#match`, which 11 keeps.
+# the major its parent asks for, except:
+# - minimatch: no 10.x has the fix, and its users here (@expo/fingerprint) only
+#   call `minimatch()` and `Minimatch#match`, which 11 keeps.
+# - node-gyp: tar 8 fixes the advisories and drops Node streams, which breaks
+#   node-gyp 12; node-gyp 13 migrates to tar 8 with only a Node >= 22.22.2
+#   engine bump and the same API for @electron/rebuild.
 overrides:
   'cross-spawn@^6': 6.0.8
   'cross-spawn@^7': 7.1.1
   'ws@^7': 7.5.14
   'ws@^8': 8.23.1
-  'glob@^13': 13.0.7
+  '@electron/asar@^4': 4.3.4
+  'glob@^14': 14.0.9
   'minimatch@^10': 11.0.10
-  'tar@^7': 7.5.24
+  'node-gyp@^12': 13.2.0
+  'tar@^8': 8.1.9
+  'es-toolkit@^1': 1.53.1
+  'semver@^5': 5.7.3
+  'semver@^6': 6.3.2
+  'semver@^7': 7.8.6
   'node-forge@^1': 1.4.4
   'terser@^5': 5.51.4
